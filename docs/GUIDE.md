@@ -1,1 +1,56 @@
+# KATKOB — Guide de mise en route (navigateur uniquement)
 
+## 0. Ce que contient ce projet
+- `supabase/migrations/001…009` + `supabase/KATKOB_ALL.sql` : base de données complète (ledger à double entrée, RLS, fonctions).
+- `supabase/functions/*` : Edge Functions (MonCash, webhooks, cartes, services, API entreprises).
+- `lib/` : application Flutter (Android + Web), 7 styles visuels issus de vos 6 designs, FR / Kreyòl / EN.
+- `.github/workflows/*` : GitHub Actions qui compilent le Web, l'APK et l'AAB sans ordinateur.
+
+## 1. Supabase — base de données (5 minutes)
+1. Supabase → votre projet → **SQL Editor** → New query.
+2. Ouvrez `supabase/KATKOB_ALL.sql`, copiez tout, collez, **Run**. (Sur une base vide uniquement. Sur une base existante: sauvegardez d'abord.)
+3. La dernière requête doit afficher `[]` (aucune anomalie d'intégrité).
+4. **Authentication → Providers → Email** : activez. Pour tester vite, désactivez « Confirm email » ; en production, gardez-le activé.
+5. **Authentication → URL Configuration** : Site URL = l'adresse de votre site (ex. `https://katkob.cash`), et ajoutez-la dans Redirect URLs.
+6. Créez votre compte dans l'application, puis dans SQL Editor :
+   `insert into user_roles(user_id,role) select id,'admin' from profiles where email='VOTRE_EMAIL';`
+   (cela active l'onglet Administration).
+
+## 2. Supabase — Edge Functions
+**Option A (automatique)** : dans GitHub → Settings → Secrets → ajoutez `SUPABASE_ACCESS_TOKEN` (Supabase → Account → Access Tokens) et `SUPABASE_PROJECT_REF`. Puis Actions → « Déployer les Edge Functions » → Run.
+**Option B (manuelle)** : Supabase → Edge Functions → créez chaque fonction et collez le `index.ts` + le dossier `_shared`.
+Les secrets des prestataires se saisissent dans **Edge Functions → Secrets** (voir `.env.example`). Jamais dans GitHub ni dans Flutter.
+
+## 3. GitHub
+1. Créez/ouvrez le dépôt `Davenji-official/Katkob`. **Add file → Upload files** : déposez le contenu du ZIP décompressé (sans le dossier racine), commit sur `main`.
+2. Settings → Secrets and variables → Actions → **Secrets** : `SUPABASE_URL`, `SUPABASE_ANON_KEY` (clé *anon* publique, jamais la service_role).
+3. Settings → Pages → Source : **GitHub Actions**.
+   Variables (onglet Variables) : `WEB_BASE_HREF` = `/` si vous utilisez le domaine katkob.cash, `CUSTOM_DOMAIN` = `katkob.cash`.
+4. Onglet Actions → « CI — tests, Web, APK » (se lance au commit). À la fin : le site est publié sur Pages et l'APK/AAB sont dans **Artifacts**.
+5. Signature de production (facultatif au début) : Actions → « Générer une clé de signature Android » → Run → téléchargez l'artifact, copiez les 3 valeurs dans les Secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, puis **supprimez l'artifact**. Conservez la valeur `KEYSTORE_BASE64` en lieu sûr: perdre la clé = impossible de mettre à jour l'app sur le Play Store.
+
+## 4. États des modules (ce qui est réellement opérationnel)
+| Module | État initial | Pour l'activer |
+|---|---|---|
+| Inscription, wallet, ledger, transferts, demandes de paiement, split, épargne, cashback, fidélité, parrainage, entreprises, support, admin | Opérationnel (100 % base de données) | — |
+| MonCash dépôt | Configuration requise | Compte marchand Digicel → secrets `MONCASH_*` → Admin › Prestataires › moncash = ON |
+| MonCash retrait | Configuration requise | + activation API Transfer chez Digicel, `MONCASH_PAYOUT_ENABLED=true` |
+| NatCash, Plop Plop | Configuration requise | Contrat + documentation API; adapter `mobile-money-webhook` et créer l'adaptateur |
+| Cartes Visa/Mastercard | Configuration requise | Contrat émetteur; implémenter `supabase/functions/_shared/issuer.ts` |
+| KYC automatique | Configuration requise | Le KYC manuel (revue admin) fonctionne déjà |
+| Recharges, factures, produits numériques | Configuration requise | Contrat fournisseur; adapter `service-order` puis `SERVICE_ADAPTER_READY=true` |
+| SMS / Push | Configuration requise | Fournisseurs à choisir |
+
+Aucune de ces fonctions n'affiche de succès fictif: sans configuration, elles répondent « Configuration requise » et ne touchent à aucun solde.
+
+## 5. Avant d'ouvrir au public
+- Faites valider licences, flux de fonds, frais, règles de parrainage (multi-niveaux) et conformité par des professionnels et vos partenaires.
+- Les tarifs et plafonds fournis (`009_seed_integrity.sql`) sont des valeurs de départ modifiables dans Admin › Tarifs.
+- Lancez Admin › Tableau › « rapprochement du ledger » régulièrement.
+- Planifiez (Supabase → Database → Cron) : `select notify_subscriptions_due();` chaque jour.
+
+## 6. Limites connues de cette version
+- Non compilée ni testée ici (pas de Flutter/PostgreSQL dans l'environnement de génération): le premier run de GitHub Actions peut signaler des erreurs à corriger; envoyez-moi le log et je corrige.
+- Scanner de QR par caméra non inclus (affichage du QR + paiement par code). iOS non traité.
+- Push notifications et SMS: non branchés (notifications dans l'app + temps réel).
+- Icône de lancement Android: icône Flutter par défaut.

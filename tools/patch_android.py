@@ -31,4 +31,23 @@ try:
     open('web/index.html', 'w', encoding='utf-8').write(w)
 except FileNotFoundError:
     pass
+         
+# 5) Corriger le bug Android Lint de AGP 9.3.0 / 9.3.1 sur JDK 17
+for f in glob.glob('android/settings.gradle*'):
+    t = open(f, encoding='utf-8').read()
+
+    t = re.sub(
+        r'(id\s*\(?["\']com\.android\.application["\']\)?\s+version\s+["\'])9\.3\.[01](["\'])',
+        r'\g<1>9.3.2\2',
+        t
+    )
+
+    t = re.sub(
+        r'(id\s*\(?["\']com\.android\.library["\']\)?\s+version\s+["\'])9\.3\.[01](["\'])',
+        r'\g<1>9.3.2\2',
+        t
+    )
+
+    open(f, 'w', encoding='utf-8').write(t)
+
 print('patch ok')

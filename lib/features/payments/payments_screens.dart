@@ -1,1 +1,177 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import '../../core/api.dart';
+import '../../core/i18n.dart';
+import '../../core/providers.dart';
+import '../../shared/ui.dart';
 
+// ---------- Recevoir: QR personnel ----------
+class ReceiveScreen extends ConsumerWidget {
+  const ReceiveScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = ref.watch(paletteProvider);
+    final prof = ref.watch(profileP);
+    return KPage(title: L.t('receive'), scroll: true, body: asyncBody(prof, (pr) {
+      final id = s(pr['id']);
+      return Column(children: [
+        KCard(child: Column(children: [
+          Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)), child: QrImageView(data: 'katkob://u/$id', size: 220, backgroundColor: Colors.white)),
+          const SizedBox(height: 14), Text(s(pr['full_name']), style: TextStyle(color: p.text, fontSize: 18, fontWeight: FontWeight.w800)),
+          Text(s(pr['email']), style: TextStyle(color: p.muted)),
+        ])),
+        const SizedBox(height: 12),
+        KButton('Copier mon identifiant', secondary: true, icon: Icons.copy, onPressed: () => copy(context, id)),
+        const SizedBox(height: 8), KButton('Copier mon e-mail', secondary: true, icon: Icons.mail_outline, onPressed: () => copy(context, s(pr['email']))),
+        const SizedBox(height: 12), Text('Pour être payé avec un montant précis, créez une demande de paiement.', style: TextStyle(color: p.muted), textAlign: TextAlign.center),
+      ]);
+    }));
+  }
+}
+
+// ---------- Payer avec un code ----------
+class PayCodeScreen extends ConsumerStatefulWidget {
+  const PayCodeScreen({super.key});
+  @override
+  ConsumerState<PayCodeScreen> createState() => _PayCodeState();
+}
+class _PayCodeState extends ConsumerState<PayCodeScreen> {
+  final code = TextEditingController();
+  M? info;
+  bool busy = false;
+  Future<void> lookup() async {
+    var c = code.text.trim();
+    if (c.contains('/')) c = c.split('/').last;
+    setState(() => busy = true);
+    await guard(context, () async {
+      final r = Map<String, dynamic>.from(await rpc('lookup_payment_request', {'p_code': c}) as Map);
+      setState(() => info = r['found'] == true ? r : null);
+      if (r['found'] != true && mounted) context.toast('Code introuvable');
+    });
+    if (mounted) setState(() => busy = false);
+  }
+  Future<void> pay() async {
+    final i = info!;
+    if (!await confirmDialog(context, 'Confirmer le paiement', 'Payer ${money(i['amount'], s(i['currency']))} à ${i['merchant']} ?')) return;
+    if (!mounted) return;
+    setState(() => busy = true);
+    final ok = await guard(context, () async { await rpc('pay_payment_request', {'p_code': i['code'], 'p_idem': null}); }, ok: L.t('success'));
+    if (mounted) { setState(() => busy = false); if (ok) { refreshAll(ref); setState(() => info = null); code.clear(); } }
+  }
+  @override
+  Widget build(BuildContext context) {
+    final p = ref.watch(paletteProvider);
+    return KPage(title: L.t('pay'), scroll: true, body: Column(children: [
+      KField(code, 'Code de paiement (ex. PR1A2B3C4D5E)', icon: Icons.qr_code_2),
+      KButton('Rechercher', loading: busy && info == null, onPressed: lookup),
+      if (info != null) ...[
+        const SizedBox(height: 16),
+        KCard(child: Column(children: [
+          Text(s(info!['merchant']), style: TextStyle(color: p.text, fontSize: 18, fontWeight: FontWeight.w800)),
+          Text(money(info!['amount'], s(info!['currency'])), style: TextStyle(color: p.primary, fontSize: 32, fontWeight: FontWeight.w800)),
+          if (s(info!['note']).isNotEmpty) Text(s(info!['note']), style: TextStyle(color: p.muted)),
+          Text('Statut: ${info!['status']}', style: TextStyle(color: p.muted)),
+        ])),
+        const SizedBox(height: 12), KButton('Payer maintenant', loading: busy, onPressed: info!['status'] == 'en_attente' ? pay : null),
+      ],
+    ]));
+  }
+}
+
+// ---------- Demande de paiement ----------
+class PaymentRequestScreen extends ConsumerStatefulWidget {
+  const PaymentRequestScreen({super.key});
+  @override
+  ConsumerState<PaymentRequestScreen> createState() => _PRState();
+}
+class _PRState extends ConsumerState<PaymentRequestScreen> {
+  final amount = TextEditingController(), note = TextEditingController();
+  String cur = 'HTG';
+  String? code;
+  bool busy = false;
+  @override
+  Widget build(BuildContext context) {
+    final p = ref.watch(paletteProvider);
+    return KPage(title: L.t('request'), scroll: true, body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Chips(const ['HTG', 'USD'], cur, (v) => setState(() => cur = v)), const SizedBox(height: 12),
+      KField(amount, L.t('amount'), type: const TextInputType.numberWithOptions(decimal: true), icon: Icons.payments_outlined),
+      KField(note, L.t('note'), icon: Icons.edit_note),
+      KButton('Créer la demande', loading: busy, onPressed: () async {
+        setState(() => busy = true);
+        await guard(context, () async {
+          final r = Map<String, dynamic>.from(await rpc('create_payment_request', {'p_amount': num.parse(amount.text), 'p_currency': cur, 'p_note': note.text.trim()}) as Map);
+          setState(() => code = s(r['code']));
+          ref.invalidate(payReqP);
+        });
+        if (mounted) setState(() => busy = false);
+      }),
+      if (code != null) ...[
+        const SizedBox(height: 16),
+        KCard(child: Center(child: Column(children: [
+          Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)), child: QrImageView(data: 'katkob://pay/$code', size: 190, backgroundColor: Colors.white)),
+          const SizedBox(height: 10), Text(code!, style: TextStyle(color: p.text, fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: 2)),
+          TextButton.icon(onPressed: () => copy(context, code!), icon: const Icon(Icons.copy, size: 18), label: const Text('Copier le code')),
+        ]))),
+      ],
+      Section('Mes demandes'),
+      asyncBody(ref.watch(payReqP), (rows) => rows.isEmpty ? Text(L.t('empty'), style: TextStyle(color: p.muted)) : Column(children: [
+        for (final r in rows) ListTile(contentPadding: EdgeInsets.zero, title: Text('${r['code']} · ${money(r['amount'], s(r['currency']))}', style: TextStyle(color: p.text)), subtitle: Text('${r['status']} · ${shortDate(r['created_at'])}', style: TextStyle(color: p.muted, fontSize: 12)),
+          trailing: r['status'] == 'en_attente' ? TextButton(onPressed: () async { await guard(context, () async { await rpc('cancel_payment_request', {'p_code': r['code']}); ref.invalidate(payReqP); }); }, child: const Text('Annuler')) : null),
+      ])),
+    ]));
+  }
+}
+
+// ---------- Split payment ----------
+class SplitScreen extends ConsumerStatefulWidget {
+  const SplitScreen({super.key});
+  @override
+  ConsumerState<SplitScreen> createState() => _SplitState();
+}
+class _SplitState extends ConsumerState<SplitScreen> {
+  final title = TextEditingController(), total = TextEditingController(), people = TextEditingController();
+  String cur = 'HTG';
+  bool busy = false;
+  @override
+  Widget build(BuildContext context) {
+    final p = ref.watch(paletteProvider);
+    return KPage(title: L.t('split'), scroll: true, body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      KCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Nouveau partage', style: TextStyle(color: p.text, fontWeight: FontWeight.w800, fontSize: 16)), const SizedBox(height: 10),
+        KField(title, 'Titre (ex. Dîner)', icon: Icons.title),
+        KField(total, 'Total à collecter', type: const TextInputType.numberWithOptions(decimal: true), icon: Icons.payments_outlined),
+        Chips(const ['HTG', 'USD'], cur, (v) => setState(() => cur = v)), const SizedBox(height: 12),
+        KField(people, 'Participants (e-mails ou téléphones, séparés par des virgules)', lines: 2, icon: Icons.group_add_outlined),
+        KButton('Créer le partage', loading: busy, onPressed: () async {
+          setState(() => busy = true);
+          final ok = await guard(context, () async {
+            await rpc('create_split', {'p_title': title.text.trim(), 'p_total': num.parse(total.text), 'p_currency': cur, 'p_identifiers': people.text.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList(), 'p_days': 7});
+            ref.invalidate(splitsP);
+          }, ok: 'Partage créé, les participants sont notifiés.');
+          if (mounted) { setState(() => busy = false); if (ok) { title.clear(); total.clear(); people.clear(); } }
+        }),
+      ])),
+      Section('Mes partages'),
+      asyncBody(ref.watch(splitsP), (rows) => rows.isEmpty ? Text(L.t('empty'), style: TextStyle(color: p.muted)) : Column(children: [
+        for (final sp in rows) Builder(builder: (_) {
+          final parts = (sp['split_participants'] as List).cast<Map>();
+          final mine = parts.where((x) => x['user_id'] == uid).toList();
+          final isOrg = sp['organizer_id'] == uid;
+          final paid = parts.where((x) => x['paid'] == true).length;
+          return Padding(padding: const EdgeInsets.only(bottom: 10), child: KCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [Expanded(child: Text(s(sp['title']), style: TextStyle(color: p.text, fontWeight: FontWeight.w800))), Text(s(sp['status']), style: TextStyle(color: p.muted))]),
+            Text('${money(sp['total'], s(sp['currency']))} · $paid/${parts.length} payé(s)${isOrg ? ' · vous organisez' : ''}', style: TextStyle(color: p.muted, fontSize: 12)),
+            const SizedBox(height: 8), ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(value: parts.isEmpty ? 0 : paid / parts.length, minHeight: 8, backgroundColor: p.surface2, color: p.primary)),
+            const SizedBox(height: 8),
+            Row(children: [
+              if (mine.isNotEmpty && mine.first['paid'] != true && sp['status'] == 'ouvert') FilledButton(onPressed: () => guard(context, () async { await rpc('pay_split_share', {'p_split': sp['id']}); refreshAll(ref); }, ok: 'Part payée'), child: Text('Payer ${money(mine.first['share'], s(sp['currency']))}')),
+              const Spacer(),
+              if (isOrg && sp['status'] == 'ouvert') TextButton(onPressed: () => guard(context, () async { await rpc('cancel_split', {'p_split': sp['id']}); refreshAll(ref); }, ok: 'Partage annulé et remboursé'), child: const Text('Annuler')),
+            ]),
+          ])));
+        }),
+      ])),
+    ]));
+  }
+}

@@ -1,1 +1,1742 @@
+-- KATKOB 001 — extensions, paramètres applicatifs
+create extension if not exists pgcrypto;
 
+create table if not exists application_settings(
+  key text primary key,
+  value jsonb not null,
+  description text,
+  updated_at timestamptz not null default now()
+);
+
+insert into application_settings(key,value,description) values
+ ('launch_date', to_jsonb(to_char(now(),'YYYY-MM-DD')), 'Date de lancement: début de la phase de lancement du parrainage'),
+ ('referral_launch_months','6'::jsonb,'Durée de la phase de lancement (mois)'),
+ ('referral_rules','{"launch":{"l1":0.15},"normal":{"l1":0.20,"l1_elite":0.25,"l2":0.05,"l3":0.02},"ambassador_threshold":20,"elite_threshold":100}'::jsonb,'Règles de parrainage (à valider juridiquement avant activation)'),
+ ('points_rules','{"HTG":0.01,"USD":1}'::jsonb,'Points de fidélité par unité de devise'),
+ ('modules_state','{"auth":"operationnel","wallet":"operationnel","transfers":"operationnel","payments":"operationnel","moncash":"configuration_requise","natcash":"configuration_requise","plopplop":"configuration_requise","cards":"configuration_requise","kyc_provider":"configuration_requise","airtime":"configuration_requise","bills":"configuration_requise","digital":"configuration_requise","sms":"configuration_requise","push":"configuration_requise"}'::jsonb,'État de chaque module: operationnel | configuration_requise | indisponible'),
+ ('official_channels','{"whatsapp":"","telegram":"","instagram":"","facebook":"","x":"","youtube":"","website":"https://katkob.cash"}'::jsonb,'Canaux officiels (liens)'),
+ ('support_hours','"Support par tickets. Aucune couverture 24/7 annoncée."'::jsonb,'Texte de support')
+on conflict (key) do nothing;
+-- KATKOB 002 — profils, rôles, KYC, sécurité
+create table if not exists profiles(
+  id uuid primary key references auth.users(id) on delete cascade,
+  full_name text, username text, email text, phone text,
+  country text default 'HT', address text, birth_date date, avatar_url text,
+  primary_currency text not null default 'HTG' check (primary_currency in ('HTG','USD')),
+  locale text not null default 'fr' check (locale in ('fr','ht','en')),
+  status text not null default 'active' check (status in ('active','restricted','suspended','closed')),
+  kyc_status text not null default 'non_verifie' check (kyc_status in ('non_verifie','en_cours','verifie','refuse','restreint')),
+  kyc_level int not null default 0 check (kyc_level between 0 and 3),
+  referral_code text not null unique,
+  referred_by uuid references profiles(id),
+  is_ambassador boolean not null default false,
+  is_elite boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists ux_profiles_phone on profiles(phone) where phone is not null and phone<>'';
+create unique index if not exists ux_profiles_username on profiles(lower(username)) where username is not null;
+
+create table if not exists user_roles(
+  user_id uuid not null references profiles(id) on delete cascade,
+  role text not null check (role in ('user','merchant','business','ambassador','support','admin')),
+  primary key(user_id, role)
+);
+
+create or replace function is_admin() returns boolean language sql stable security definer set search_path=public as
+$$ select exists(select 1 from user_roles where user_id=auth.uid() and role='admin') $$;
+create or replace function is_staff() returns boolean language sql stable security definer set search_path=public as
+$$ select exists(select 1 from user_roles where user_id=auth.uid() and role in ('admin','support')) $$;
+
+create or replace function gen_referral_code() returns text language plpgsql as $$
+declare c text;
+begin
+  loop
+    c := 'KTK'||upper(substr(encode(gen_random_bytes(4),'hex'),1,6));
+    exit when not exists(select 1 from profiles where referral_code=c);
+  end loop;
+  return c;
+end $$;
+
+create table if not exists user_kyc(
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references profiles(id) on delete cascade,
+  doc_type text not null check (doc_type in ('carte_identite','passeport','permis','autre')),
+  full_name text, birth_date date, address text, country text,
+  status text not null default 'en_cours' check (status in ('en_cours','verifie','refuse','restreint','complement_requis')),
+  provider_ref text, submitted_at timestamptz not null default now(), decided_at timestamptz
+);
+create table if not exists kyc_documents(
+  id uuid primary key default gen_random_uuid(),
+  kyc_id uuid not null references user_kyc(id) on delete cascade,
+  user_id uuid not null references profiles(id) on delete cascade,
+  kind text not null check (kind in ('id_front','id_back','selfie','address_proof','other')),
+  storage_path text not null, created_at timestamptz not null default now()
+);
+create table if not exists kyc_reviews(
+  id uuid primary key default gen_random_uuid(),
+  kyc_id uuid not null references user_kyc(id) on delete cascade,
+  reviewer_id uuid references profiles(id), decision text not null, note text,
+  created_at timestamptz not null default now()
+);
+create table if not exists user_devices(
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references profiles(id) on delete cascade,
+  device_label text, platform text, last_seen timestamptz not null default now(),
+  unique(user_id, device_label)
+);
+create table if not exists security_events(
+  id bigserial primary key,
+  user_id uuid references profiles(id) on delete cascade,
+  event text not null, detail jsonb default '{}', created_at timestamptz not null default now()
+);
+create table if not exists admin_audit_logs(
+  id bigserial primary key,
+  admin_id uuid, action text not null, target_type text, target_id text,
+  reason text, detail jsonb default '{}', created_at timestamptz not null default now()
+);
+
+create or replace function audit(p_action text,p_type text,p_target text,p_reason text,p_detail jsonb default '{}') returns void
+language sql security definer set search_path=public as
+$$ insert into admin_audit_logs(admin_id,action,target_type,target_id,reason,detail) values(auth.uid(),p_action,p_type,p_target,p_reason,p_detail) $$;
+
+create or replace function assert_active(p_uid uuid) returns void language plpgsql security definer set search_path=public as $$
+begin
+  if not exists(select 1 from profiles where id=p_uid and status='active') then raise exception 'ACCOUNT_RESTRICTED'; end if;
+end $$;
+
+create or replace function attach_referral(p_code text) returns void language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); r uuid; cur uuid; i int:=0;
+begin
+  if uid is null then raise exception 'AUTH_REQUIRED'; end if;
+  if exists(select 1 from profiles where id=uid and referred_by is not null) then raise exception 'REFERRAL_ALREADY_SET'; end if;
+  select id into r from profiles where referral_code=upper(trim(p_code));
+  if r is null then raise exception 'REFERRAL_CODE_INVALID'; end if;
+  if r=uid then raise exception 'SELF_REFERRAL'; end if;
+  cur:=r;
+  while cur is not null and i<20 loop
+    if cur=uid then raise exception 'REFERRAL_CYCLE'; end if;
+    select referred_by into cur from profiles where id=cur; i:=i+1;
+  end loop;
+  update profiles set referred_by=r where id=uid;
+  insert into referral_relationships(referrer_id,referee_id) values(r,uid) on conflict do nothing;
+end $$;
+
+create or replace function submit_kyc(p_doc_type text,p_docs jsonb,p_full_name text,p_birth_date date,p_address text,p_country text) returns uuid
+language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); k uuid; e record;
+begin
+  if uid is null then raise exception 'AUTH_REQUIRED'; end if;
+  insert into user_kyc(user_id,doc_type,full_name,birth_date,address,country) values(uid,p_doc_type,p_full_name,p_birth_date,p_address,p_country) returning id into k;
+  for e in select key, value#>>'{}' as path from jsonb_each(p_docs) loop
+    if left(e.path, length(uid::text)+1) <> uid::text||'/' then raise exception 'FORBIDDEN'; end if;
+    insert into kyc_documents(kyc_id,user_id,kind,storage_path) values(k,uid,e.key,e.path);
+  end loop;
+  update profiles set kyc_status='en_cours', full_name=coalesce(nullif(p_full_name,''),full_name), birth_date=coalesce(p_birth_date,birth_date), address=coalesce(nullif(p_address,''),address), country=coalesce(nullif(p_country,''),country), updated_at=now() where id=uid;
+  return k;
+end $$;
+
+create or replace function admin_review_kyc(p_kyc uuid,p_decision text,p_note text,p_level int) returns void
+language plpgsql security definer set search_path=public as $$
+declare u uuid;
+begin
+  if not is_admin() then raise exception 'FORBIDDEN'; end if;
+  if p_decision not in ('verifie','refuse','restreint','complement_requis') then raise exception 'INVALID_DECISION'; end if;
+  select user_id into u from user_kyc where id=p_kyc;
+  update user_kyc set status=p_decision, decided_at=now() where id=p_kyc;
+  insert into kyc_reviews(kyc_id,reviewer_id,decision,note) values(p_kyc,auth.uid(),p_decision,p_note);
+  update profiles set kyc_status=case p_decision when 'complement_requis' then 'en_cours' else p_decision end,
+         kyc_level=case when p_decision='verifie' then greatest(1,coalesce(p_level,1)) else kyc_level end where id=u;
+  perform notify(u,'kyc','Vérification d''identité','Décision: '||p_decision||coalesce(' — '||p_note,''));
+  perform audit('kyc_review','user_kyc',p_kyc::text,p_note,jsonb_build_object('decision',p_decision,'level',p_level));
+end $$;
+
+create or replace function register_device(p_label text,p_platform text) returns void language sql security definer set search_path=public as
+$$ insert into user_devices(user_id,device_label,platform) values(auth.uid(),p_label,p_platform)
+   on conflict(user_id,device_label) do update set last_seen=now() $$;
+create or replace function log_security_event(p_event text,p_detail jsonb default '{}') returns void language sql security definer set search_path=public as
+$$ insert into security_events(user_id,event,detail) values(auth.uid(),p_event,p_detail) $$;
+
+create or replace function resolve_recipient(p_identifier text) returns jsonb language plpgsql security definer set search_path=public as $$
+declare r record; v text:=lower(trim(p_identifier));
+begin
+  if auth.uid() is null then raise exception 'AUTH_REQUIRED'; end if;
+  select * into r from profiles where status='active' and id<>auth.uid() and (lower(email)=v or phone=trim(p_identifier) or lower(username)=v or id::text=v) limit 1;
+  if not found then return jsonb_build_object('found',false); end if;
+  return jsonb_build_object('found',true,'name',coalesce(nullif(r.full_name,''),'Utilisateur KATKOB'),'verified',r.kyc_status='verifie');
+end $$;
+-- KATKOB 003 — grand livre à double entrée, portefeuilles, frais, plafonds
+create table if not exists ledger_accounts(
+  id uuid primary key default gen_random_uuid(),
+  kind text not null check (kind in ('user','business','reserve','fees','commissions','provider_settlement','pending','refunds','cashback_pool')),
+  owner_id uuid references profiles(id) on delete restrict,
+  business_id uuid,
+  currency text not null check (currency in ('HTG','USD')),
+  balance numeric(20,4) not null default 0,
+  reserved numeric(20,4) not null default 0,
+  created_at timestamptz not null default now(),
+  constraint chk_funds check (kind not in ('user','business') or (balance>=0 and reserved>=0 and balance-reserved>=0))
+);
+create unique index if not exists ux_acc_system on ledger_accounts(kind,currency) where owner_id is null and business_id is null;
+create unique index if not exists ux_acc_user on ledger_accounts(owner_id,kind,currency) where owner_id is not null;
+create unique index if not exists ux_acc_biz on ledger_accounts(business_id,currency) where business_id is not null;
+
+create table if not exists wallets(
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references profiles(id) on delete cascade,
+  currency text not null check (currency in ('HTG','USD')),
+  account_id uuid not null unique references ledger_accounts(id),
+  created_at timestamptz not null default now(),
+  unique(user_id,currency)
+);
+create table if not exists wallet_accounts(  -- alias documentaire: comptes secondaires futurs
+  id uuid primary key default gen_random_uuid(), wallet_id uuid references wallets(id) on delete cascade, label text, created_at timestamptz default now()
+);
+
+create table if not exists ledger_transactions(
+  id uuid primary key default gen_random_uuid(),
+  type text not null,
+  status text not null default 'confirmee' check (status in ('initiee','en_attente','en_traitement','confirmee','echouee','annulee','remboursee','en_litige','en_verification')),
+  reference text not null unique default ('KTK-'||upper(encode(gen_random_bytes(6),'hex'))),
+  idempotency_key text unique,
+  currency text not null, amount numeric(20,4) not null, fee numeric(20,4) not null default 0,
+  initiator_id uuid references profiles(id), counterparty_id uuid references profiles(id),
+  note text, metadata jsonb not null default '{}',
+  created_at timestamptz not null default now()
+);
+create table if not exists ledger_entries(
+  id bigserial primary key,
+  transaction_id uuid not null references ledger_transactions(id),
+  account_id uuid not null references ledger_accounts(id),
+  direction text not null check (direction in ('debit','credit')),
+  amount numeric(20,4) not null check (amount>0),
+  created_at timestamptz not null default now()
+);
+create index if not exists ix_entries_tx on ledger_entries(transaction_id);
+create index if not exists ix_entries_acc on ledger_entries(account_id, created_at desc);
+create index if not exists ix_ltx_initiator on ledger_transactions(initiator_id, created_at desc);
+create index if not exists ix_ltx_counter on ledger_transactions(counterparty_id, created_at desc);
+
+create or replace function forbid_mutation() returns trigger language plpgsql as $$ begin raise exception 'LEDGER_IMMUTABLE'; end $$;
+drop trigger if exists trg_entries_immutable on ledger_entries;
+create trigger trg_entries_immutable before update or delete on ledger_entries for each row execute function forbid_mutation();
+drop trigger if exists trg_ltx_immutable on ledger_transactions;
+create trigger trg_ltx_immutable before update or delete on ledger_transactions for each row execute function forbid_mutation();
+
+create or replace function create_wallet(p_uid uuid,p_cur text) returns uuid language plpgsql security definer set search_path=public as $$
+declare a uuid; w uuid;
+begin
+  select id into w from wallets where user_id=p_uid and currency=p_cur;
+  if w is not null then return w; end if;
+  insert into ledger_accounts(kind,owner_id,currency) values('user',p_uid,p_cur) returning id into a;
+  insert into wallets(user_id,currency,account_id) values(p_uid,p_cur,a) returning id into w;
+  return w;
+end $$;
+
+create or replace function sys_account(p_kind text,p_cur text) returns uuid language plpgsql security definer set search_path=public as $$
+declare v uuid;
+begin
+  select id into v from ledger_accounts where kind=p_kind and currency=p_cur and owner_id is null and business_id is null;
+  if v is null then
+    insert into ledger_accounts(kind,currency) values(p_kind,p_cur) on conflict do nothing;
+    select id into v from ledger_accounts where kind=p_kind and currency=p_cur and owner_id is null and business_id is null;
+  end if;
+  return v;
+end $$;
+
+create or replace function user_acc(p_uid uuid,p_cur text) returns uuid language sql stable security definer set search_path=public as
+$$ select account_id from wallets where user_id=p_uid and currency=p_cur $$;
+
+-- Écriture comptable atomique et équilibrée. p_entries: [{account,direction,amount}]
+create or replace function ledger_post(p_type text,p_cur text,p_amount numeric,p_fee numeric,p_initiator uuid,p_counter uuid,p_note text,p_idem text,p_meta jsonb,p_entries jsonb) returns uuid
+language plpgsql security definer set search_path=public as $$
+declare v_id uuid; v_deb numeric; v_cred numeric; r record; v_cur text;
+begin
+  if p_idem is not null then
+    select id into v_id from ledger_transactions where idempotency_key=p_idem;
+    if found then return v_id; end if;
+  end if;
+  select coalesce(sum((x->>'amount')::numeric) filter (where x->>'direction'='debit'),0),
+         coalesce(sum((x->>'amount')::numeric) filter (where x->>'direction'='credit'),0)
+    into v_deb,v_cred from jsonb_array_elements(p_entries) x;
+  if v_deb<>v_cred or v_deb<=0 then raise exception 'ENTRIES_UNBALANCED'; end if;
+  perform 1 from ledger_accounts where id in (select (x->>'account')::uuid from jsonb_array_elements(p_entries) x) order by id for update;
+  insert into ledger_transactions(type,currency,amount,fee,initiator_id,counterparty_id,note,idempotency_key,metadata)
+    values(p_type,p_cur,p_amount,coalesce(p_fee,0),p_initiator,p_counter,p_note,p_idem,coalesce(p_meta,'{}')) returning id into v_id;
+  for r in select (x->>'account')::uuid acc, x->>'direction' dir, (x->>'amount')::numeric amt from jsonb_array_elements(p_entries) x loop
+    select currency into v_cur from ledger_accounts where id=r.acc;
+    if v_cur is distinct from p_cur then raise exception 'CURRENCY_MISMATCH'; end if;
+    insert into ledger_entries(transaction_id,account_id,direction,amount) values(v_id,r.acc,r.dir,r.amt);
+    update ledger_accounts set balance=balance+case when r.dir='credit' then r.amt else -r.amt end where id=r.acc;
+  end loop;
+  return v_id;
+end $$;
+
+create table if not exists fee_schedules(
+  id uuid primary key default gen_random_uuid(),
+  tx_type text not null, currency text,
+  percent numeric(8,4) not null default 0, fixed numeric(20,4) not null default 0,
+  min_fee numeric(20,4) not null default 0, max_fee numeric(20,4),
+  active boolean not null default true, version int not null default 1,
+  valid_from timestamptz not null default now(), created_by uuid, reason text
+);
+create table if not exists fee_schedule_versions(like fee_schedules including all);
+create table if not exists transaction_fees(
+  id bigserial primary key, transaction_id uuid references ledger_transactions(id), fee numeric(20,4), commission numeric(20,4), created_at timestamptz default now()
+);
+
+create or replace function quote_fee(p_type text,p_amount numeric,p_currency text) returns numeric
+language plpgsql stable security definer set search_path=public as $$
+declare f record; v numeric;
+begin
+  select * into f from fee_schedules where tx_type=p_type and active and (currency=p_currency or currency is null)
+    order by (currency is not null) desc, version desc limit 1;
+  if not found then return 0; end if;
+  v := round(p_amount*f.percent/100 + f.fixed, 2);
+  if v<f.min_fee then v:=f.min_fee; end if;
+  if f.max_fee is not null and v>f.max_fee then v:=f.max_fee; end if;
+  return v;
+end $$;
+
+create table if not exists tx_limits(
+  kyc_level int not null, tx_type text not null, currency text not null,
+  per_tx numeric(20,2) not null, per_day numeric(20,2) not null,
+  primary key(kyc_level,tx_type,currency)
+);
+create or replace function enforce_limits(p_uid uuid,p_type text,p_amount numeric,p_cur text) returns void
+language plpgsql security definer set search_path=public as $$
+declare lvl int; l record; used numeric;
+begin
+  select kyc_level into lvl from profiles where id=p_uid;
+  select * into l from tx_limits where kyc_level=lvl and tx_type=p_type and currency=p_cur;
+  if not found then return; end if;
+  if p_amount>l.per_tx then raise exception 'LIMIT_EXCEEDED'; end if;
+  select coalesce(sum(amount),0) into used from ledger_transactions
+    where initiator_id=p_uid and type=p_type and currency=p_cur and created_at>=date_trunc('day',now());
+  select used+coalesce(sum(amount),0) into used from withdrawal_requests
+    where p_type='withdrawal' and user_id=p_uid and currency=p_cur and status in ('en_attente','en_traitement') and created_at>=date_trunc('day',now());
+  if used+p_amount>l.per_day then raise exception 'LIMIT_EXCEEDED'; end if;
+end $$;
+
+create or replace function fee_entries(p_fee numeric,p_com numeric,p_cur text) returns jsonb language sql security definer set search_path=public as $$
+  select coalesce(jsonb_agg(e),'[]'::jsonb) from (
+    select jsonb_build_object('account',sys_account('fees',p_cur),'direction','credit','amount',p_fee-p_com) e where p_fee-p_com>0
+    union all
+    select jsonb_build_object('account',sys_account('commissions',p_cur),'direction','credit','amount',p_com) where p_com>0
+  ) s $$;
+
+-- Vue historique de l'utilisateur connecté (filtrée par auth.uid())
+create or replace view v_my_transactions as
+select t.id, t.type, t.status, t.reference, t.currency, t.amount, t.fee, t.note, t.created_at, t.metadata,
+       e.direction, e.amount as net_amount,
+       case when t.initiator_id=auth.uid() then t.counterparty_id else t.initiator_id end as other_id,
+       (select p.full_name from profiles p where p.id=case when t.initiator_id=auth.uid() then t.counterparty_id else t.initiator_id end) as other_name
+from ledger_entries e
+join ledger_accounts a on a.id=e.account_id and a.kind='user' and a.owner_id=auth.uid()
+join ledger_transactions t on t.id=e.transaction_id;
+-- KATKOB 004 — dépôts, retraits, transferts, paiements, split, services, remboursements
+create table if not exists payment_providers(
+  provider text primary key, label text, state text not null default 'configuration_requise', last_sync timestamptz, last_error text
+);
+insert into payment_providers(provider,label) values('moncash','MonCash (Digicel)'),('natcash','NatCash (Natcom)'),('plopplop','Pay''m Plop Plop'),('card_issuer','Émetteur de cartes'),('kyc','Fournisseur KYC'),('services','Recharges et factures') on conflict do nothing;
+
+create table if not exists provider_transactions(
+  id uuid primary key default gen_random_uuid(), provider text not null, direction text, reference text, payload jsonb, status text, created_at timestamptz default now()
+);
+create table if not exists provider_webhooks(
+  id uuid primary key default gen_random_uuid(), provider text not null, event_id text not null, signature_valid boolean not null,
+  payload jsonb, processed boolean not null default false, received_at timestamptz not null default now(), unique(provider,event_id)
+);
+create table if not exists mobile_money_accounts(
+  id uuid primary key default gen_random_uuid(), user_id uuid not null references profiles(id) on delete cascade, provider text not null, phone text not null, created_at timestamptz default now(), unique(user_id,provider,phone)
+);
+
+create table if not exists deposit_requests(
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references profiles(id),
+  provider text not null check (provider in ('moncash','natcash','plopplop')),
+  amount numeric(20,2) not null check (amount>0), currency text not null, fee numeric(20,2) not null default 0,
+  phone text, reference text not null unique, provider_reference text, payment_url text,
+  status text not null default 'initiee' check (status in ('initiee','en_attente','en_traitement','confirmee','echouee','annulee')),
+  ledger_tx_id uuid, error text, created_at timestamptz not null default now(), updated_at timestamptz not null default now()
+);
+create table if not exists withdrawal_requests(
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references profiles(id),
+  provider text not null check (provider in ('moncash','natcash','plopplop')),
+  amount numeric(20,2) not null check (amount>0), currency text not null, fee numeric(20,2) not null default 0,
+  phone text not null, reference text not null unique, provider_reference text,
+  status text not null default 'en_attente' check (status in ('initiee','en_attente','en_traitement','confirmee','echouee','annulee')),
+  ledger_tx_id uuid, error text, created_at timestamptz not null default now(), updated_at timestamptz not null default now()
+);
+create table if not exists balance_reservations(
+  id uuid primary key default gen_random_uuid(), account_id uuid not null references ledger_accounts(id), amount numeric(20,4) not null,
+  ref_type text not null, ref_id uuid not null, status text not null default 'active' check (status in ('active','released','consumed')), created_at timestamptz default now()
+);
+create index if not exists ix_dep_user on deposit_requests(user_id,created_at desc);
+create index if not exists ix_wd_user on withdrawal_requests(user_id,created_at desc);
+
+create or replace view wallet_balances with (security_invoker=true) as
+select w.id as wallet_id, w.user_id, w.currency, a.balance, a.reserved, (a.balance-a.reserved) as available,
+  coalesce((select sum(d.amount-d.fee) from deposit_requests d where d.user_id=w.user_id and d.currency=w.currency and d.status in ('initiee','en_attente','en_traitement')),0) as pending_in
+from wallets w join ledger_accounts a on a.id=w.account_id;
+
+-- ===== Transferts KATKOB -> KATKOB =====
+create or replace function transfer_funds(p_recipient text,p_amount numeric,p_currency text,p_note text default null,p_idem text default null) returns uuid
+language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); rid uuid; v_fee numeric; sacc uuid; racc uuid; v_com numeric; v_tx uuid; v_avail numeric; v_key text; v_rec text:=lower(trim(p_recipient));
+begin
+  if uid is null then raise exception 'AUTH_REQUIRED'; end if;
+  perform assert_active(uid);
+  if p_amount is null or p_amount<=0 or p_amount<>round(p_amount,2) then raise exception 'INVALID_AMOUNT'; end if;
+  if p_currency not in ('HTG','USD') then raise exception 'INVALID_CURRENCY'; end if;
+  v_key := case when p_idem is null then null else uid::text||':'||p_idem end;
+  if v_key is not null then select id into v_tx from ledger_transactions where idempotency_key=v_key; if found then return v_tx; end if; end if;
+  select id into rid from profiles where status='active' and (lower(email)=v_rec or phone=trim(p_recipient) or lower(username)=v_rec or id::text=v_rec) limit 1;
+  if rid is null then raise exception 'RECIPIENT_NOT_FOUND'; end if;
+  if rid=uid then raise exception 'SELF_TRANSFER'; end if;
+  perform enforce_limits(uid,'transfer',p_amount,p_currency);
+  v_fee := quote_fee('transfer',p_amount,p_currency);
+  sacc := user_acc(uid,p_currency); racc := user_acc(rid,p_currency);
+  perform 1 from ledger_accounts where id in (sacc,racc) order by id for update;
+  select balance-reserved into v_avail from ledger_accounts where id=sacc;
+  if v_avail < p_amount+v_fee then raise exception 'INSUFFICIENT_FUNDS'; end if;
+  v_com := referral_total(uid,v_fee);
+  v_tx := ledger_post('transfer',p_currency,p_amount,v_fee,uid,rid,p_note,v_key,'{}'::jsonb,
+    jsonb_build_array(jsonb_build_object('account',sacc,'direction','debit','amount',p_amount+v_fee),
+                      jsonb_build_object('account',racc,'direction','credit','amount',p_amount)) || fee_entries(v_fee,v_com,p_currency));
+  perform referral_record(v_tx,uid,v_fee,p_currency);
+  perform after_financial_tx(v_tx);
+  perform notify(rid,'transfer','Argent reçu','Vous avez reçu '||p_amount||' '||p_currency);
+  perform notify(uid,'transfer','Transfert confirmé','Envoyé: '||p_amount||' '||p_currency);
+  return v_tx;
+end $$;
+
+-- ===== Dépôts =====
+create or replace function request_deposit(p_provider text,p_amount numeric,p_currency text,p_phone text) returns jsonb
+language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); v_fee numeric; d deposit_requests;
+begin
+  if uid is null then raise exception 'AUTH_REQUIRED'; end if;
+  perform assert_active(uid);
+  if p_provider not in ('moncash','natcash','plopplop') then raise exception 'PROVIDER_INVALID'; end if;
+  if p_amount is null or p_amount<=0 or p_amount<>round(p_amount,2) then raise exception 'INVALID_AMOUNT'; end if;
+  perform enforce_limits(uid,'deposit',p_amount,p_currency);
+  v_fee := quote_fee('deposit',p_amount,p_currency);
+  insert into deposit_requests(user_id,provider,amount,currency,fee,phone,reference)
+    values(uid,p_provider,p_amount,p_currency,v_fee,p_phone,'DEP-'||upper(encode(gen_random_bytes(6),'hex'))) returning * into d;
+  return jsonb_build_object('id',d.id,'reference',d.reference,'fee',d.fee,'amount',d.amount,'currency',d.currency);
+end $$;
+
+create or replace function mark_deposit(p_reference text,p_status text,p_provider_ref text,p_url text,p_error text) returns void
+language plpgsql security definer set search_path=public as $$
+begin
+  update deposit_requests set status=p_status, provider_reference=coalesce(p_provider_ref,provider_reference), payment_url=coalesce(p_url,payment_url), error=p_error, updated_at=now()
+   where reference=p_reference and status not in ('confirmee','echouee','annulee');
+end $$;
+
+create or replace function confirm_deposit(p_reference text,p_provider_ref text,p_paid numeric) returns uuid
+language plpgsql security definer set search_path=public as $$
+declare d deposit_requests; v_com numeric; v_tx uuid; uacc uuid;
+begin
+  select * into d from deposit_requests where reference=p_reference for update;
+  if not found then raise exception 'DEPOSIT_NOT_FOUND'; end if;
+  if d.status='confirmee' then return d.ledger_tx_id; end if;
+  if d.status in ('echouee','annulee') then raise exception 'DEPOSIT_CLOSED'; end if;
+  if p_paid is not null and p_paid<>d.amount then raise exception 'AMOUNT_MISMATCH'; end if;
+  uacc := user_acc(d.user_id,d.currency);
+  v_com := referral_total(d.user_id,d.fee);
+  v_tx := ledger_post('deposit',d.currency,d.amount,d.fee,d.user_id,null,'Dépôt '||d.provider,'dep:'||d.reference,jsonb_build_object('provider',d.provider,'provider_ref',p_provider_ref),
+    jsonb_build_array(jsonb_build_object('account',sys_account('provider_settlement',d.currency),'direction','debit','amount',d.amount),
+                      jsonb_build_object('account',uacc,'direction','credit','amount',d.amount-d.fee)) || fee_entries(d.fee,v_com,d.currency));
+  update deposit_requests set status='confirmee', provider_reference=coalesce(p_provider_ref,provider_reference), ledger_tx_id=v_tx, updated_at=now() where id=d.id;
+  perform referral_record(v_tx,d.user_id,d.fee,d.currency);
+  perform after_financial_tx(v_tx);
+  perform notify(d.user_id,'deposit','Dépôt confirmé',d.amount||' '||d.currency||' crédités');
+  return v_tx;
+end $$;
+
+-- ===== Retraits =====
+create or replace function request_withdrawal(p_provider text,p_amount numeric,p_currency text,p_phone text) returns jsonb
+language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); v_fee numeric; acc uuid; v_avail numeric; w withdrawal_requests;
+begin
+  if uid is null then raise exception 'AUTH_REQUIRED'; end if;
+  perform assert_active(uid);
+  if p_provider not in ('moncash','natcash','plopplop') then raise exception 'PROVIDER_INVALID'; end if;
+  if p_amount is null or p_amount<=0 or p_amount<>round(p_amount,2) then raise exception 'INVALID_AMOUNT'; end if;
+  if coalesce(trim(p_phone),'')='' then raise exception 'PHONE_REQUIRED'; end if;
+  if (select kyc_level from profiles where id=uid)<1 then raise exception 'KYC_REQUIRED'; end if;
+  perform enforce_limits(uid,'withdrawal',p_amount,p_currency);
+  v_fee := quote_fee('withdrawal',p_amount,p_currency);
+  acc := user_acc(uid,p_currency);
+  perform 1 from ledger_accounts where id=acc for update;
+  select balance-reserved into v_avail from ledger_accounts where id=acc;
+  if v_avail<p_amount+v_fee then raise exception 'INSUFFICIENT_FUNDS'; end if;
+  update ledger_accounts set reserved=reserved+p_amount+v_fee where id=acc;
+  insert into withdrawal_requests(user_id,provider,amount,currency,fee,phone,reference)
+    values(uid,p_provider,p_amount,p_currency,v_fee,p_phone,'WDR-'||upper(encode(gen_random_bytes(6),'hex'))) returning * into w;
+  insert into balance_reservations(account_id,amount,ref_type,ref_id) values(acc,p_amount+v_fee,'withdrawal',w.id);
+  return jsonb_build_object('id',w.id,'reference',w.reference,'fee',w.fee,'amount',w.amount,'currency',w.currency);
+end $$;
+
+create or replace function finalize_withdrawal(p_reference text,p_success boolean,p_provider_ref text,p_error text) returns uuid
+language plpgsql security definer set search_path=public as $$
+declare w withdrawal_requests; acc uuid; v_com numeric; v_tx uuid;
+begin
+  select * into w from withdrawal_requests where reference=p_reference for update;
+  if not found then raise exception 'WITHDRAWAL_NOT_FOUND'; end if;
+  if w.status in ('confirmee') then return w.ledger_tx_id; end if;
+  if w.status in ('echouee','annulee') then return null; end if;
+  acc := user_acc(w.user_id,w.currency);
+  perform 1 from ledger_accounts where id=acc for update;
+  update ledger_accounts set reserved=reserved-(w.amount+w.fee) where id=acc;
+  update balance_reservations set status=case when p_success then 'consumed' else 'released' end where ref_type='withdrawal' and ref_id=w.id;
+  if p_success then
+    v_com := referral_total(w.user_id,w.fee);
+    v_tx := ledger_post('withdrawal',w.currency,w.amount,w.fee,w.user_id,null,'Retrait '||w.provider,'wdr:'||w.reference,jsonb_build_object('provider',w.provider,'provider_ref',p_provider_ref),
+      jsonb_build_array(jsonb_build_object('account',acc,'direction','debit','amount',w.amount+w.fee),
+                        jsonb_build_object('account',sys_account('provider_settlement',w.currency),'direction','credit','amount',w.amount)) || fee_entries(w.fee,v_com,w.currency));
+    update withdrawal_requests set status='confirmee', provider_reference=p_provider_ref, ledger_tx_id=v_tx, updated_at=now() where id=w.id;
+    perform referral_record(v_tx,w.user_id,w.fee,w.currency);
+    perform after_financial_tx(v_tx);
+    perform notify(w.user_id,'withdrawal','Retrait confirmé',w.amount||' '||w.currency||' envoyés');
+    return v_tx;
+  else
+    update withdrawal_requests set status='echouee', error=p_error, updated_at=now() where id=w.id;
+    perform notify(w.user_id,'withdrawal','Retrait échoué','Les fonds ont été libérés. '||coalesce(p_error,''));
+    return null;
+  end if;
+end $$;
+
+create or replace function mark_withdrawal(p_reference text,p_status text,p_provider_ref text) returns void
+language sql security definer set search_path=public as
+$$ update withdrawal_requests set status=p_status, provider_reference=coalesce(p_provider_ref,provider_reference), updated_at=now() where reference=p_reference and status in ('en_attente','en_traitement') $$;
+
+-- ===== Paiements marchands / demandes de paiement =====
+create table if not exists payment_requests(
+  id uuid primary key default gen_random_uuid(),
+  code text not null unique default ('PR'||upper(encode(gen_random_bytes(5),'hex'))),
+  merchant_id uuid not null references profiles(id), business_id uuid,
+  amount numeric(20,2) not null check (amount>0), currency text not null, note text, external_ref text,
+  status text not null default 'en_attente' check (status in ('en_attente','payee','annulee','expiree')),
+  paid_by uuid references profiles(id), ledger_tx_id uuid,
+  expires_at timestamptz not null default (now()+interval '7 days'), created_at timestamptz not null default now()
+);
+create table if not exists merchant_payments(
+  id uuid primary key default gen_random_uuid(), payment_request_id uuid references payment_requests(id), ledger_tx_id uuid, created_at timestamptz default now()
+);
+
+create or replace function create_payment_request(p_amount numeric,p_currency text,p_note text) returns jsonb
+language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); r payment_requests;
+begin
+  if uid is null then raise exception 'AUTH_REQUIRED'; end if;
+  perform assert_active(uid);
+  if p_amount is null or p_amount<=0 or p_amount<>round(p_amount,2) then raise exception 'INVALID_AMOUNT'; end if;
+  insert into payment_requests(merchant_id,amount,currency,note) values(uid,p_amount,p_currency,p_note) returning * into r;
+  insert into user_roles(user_id,role) values(uid,'merchant') on conflict do nothing;
+  return jsonb_build_object('code',r.code,'amount',r.amount,'currency',r.currency);
+end $$;
+
+create or replace function lookup_payment_request(p_code text) returns jsonb
+language plpgsql security definer set search_path=public as $$
+declare r payment_requests; n text;
+begin
+  if auth.uid() is null then raise exception 'AUTH_REQUIRED'; end if;
+  select * into r from payment_requests where code=upper(trim(p_code));
+  if not found then return jsonb_build_object('found',false); end if;
+  if r.business_id is not null then select legal_name into n from businesses where id=r.business_id;
+  else select coalesce(nullif(full_name,''),'Marchand KATKOB') into n from profiles where id=r.merchant_id; end if;
+  return jsonb_build_object('found',true,'code',r.code,'amount',r.amount,'currency',r.currency,'note',r.note,'merchant',n,
+    'status',case when r.status='en_attente' and r.expires_at<now() then 'expiree' else r.status end);
+end $$;
+
+create or replace function pay_payment_request(p_code text,p_idem text default null) returns uuid
+language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); r payment_requests; v_fee numeric; v_com numeric; v_tx uuid; pacc uuid; macc uuid; v_avail numeric; v_key text;
+begin
+  if uid is null then raise exception 'AUTH_REQUIRED'; end if;
+  perform assert_active(uid);
+  select * into r from payment_requests where code=upper(trim(p_code)) for update;
+  if not found then raise exception 'PAYMENT_REQUEST_NOT_FOUND'; end if;
+  if r.status='payee' then return r.ledger_tx_id; end if;
+  if r.status<>'en_attente' or r.expires_at<now() then raise exception 'PAYMENT_REQUEST_CLOSED'; end if;
+  if r.merchant_id=uid then raise exception 'SELF_TRANSFER'; end if;
+  perform enforce_limits(uid,'transfer',r.amount,r.currency);
+  v_fee := quote_fee('merchant_payment',r.amount,r.currency);
+  pacc := user_acc(uid,r.currency);
+  macc := case when r.business_id is not null then (select id from ledger_accounts where business_id=r.business_id and currency=r.currency) else user_acc(r.merchant_id,r.currency) end;
+  perform 1 from ledger_accounts where id in (pacc,macc) order by id for update;
+  select balance-reserved into v_avail from ledger_accounts where id=pacc;
+  if v_avail<r.amount then raise exception 'INSUFFICIENT_FUNDS'; end if;
+  v_com := referral_total(r.merchant_id,v_fee);
+  v_key := 'pr:'||r.code;
+  v_tx := ledger_post('merchant_payment',r.currency,r.amount,v_fee,uid,r.merchant_id,coalesce(r.note,'Paiement '||r.code),v_key,jsonb_build_object('code',r.code,'business_id',r.business_id),
+    jsonb_build_array(jsonb_build_object('account',pacc,'direction','debit','amount',r.amount),
+                      jsonb_build_object('account',macc,'direction','credit','amount',r.amount-v_fee)) || fee_entries(v_fee,v_com,r.currency));
+  update payment_requests set status='payee', paid_by=uid, ledger_tx_id=v_tx where id=r.id;
+  insert into merchant_payments(payment_request_id,ledger_tx_id) values(r.id,v_tx);
+  perform referral_record(v_tx,r.merchant_id,v_fee,r.currency);
+  perform apply_cashback(v_tx,uid,r.merchant_id,r.amount,r.currency);
+  perform after_financial_tx(v_tx);
+  perform notify(r.merchant_id,'payment','Paiement reçu',r.amount||' '||r.currency||' ('||r.code||')');
+  return v_tx;
+end $$;
+
+create or replace function cancel_payment_request(p_code text) returns void language sql security definer set search_path=public as
+$$ update payment_requests set status='annulee' where code=upper(trim(p_code)) and merchant_id=auth.uid() and status='en_attente' $$;
+
+-- ===== Split payment =====
+create table if not exists split_payments(
+  id uuid primary key default gen_random_uuid(), organizer_id uuid not null references profiles(id), title text not null,
+  total numeric(20,2) not null check (total>0), currency text not null,
+  status text not null default 'ouvert' check (status in ('ouvert','regle','annule')),
+  deadline timestamptz not null, created_at timestamptz not null default now()
+);
+create table if not exists split_participants(
+  id uuid primary key default gen_random_uuid(), split_id uuid not null references split_payments(id) on delete cascade,
+  user_id uuid not null references profiles(id), share numeric(20,2) not null check (share>0),
+  paid boolean not null default false, paid_at timestamptz, refunded boolean not null default false, ledger_tx_id uuid, unique(split_id,user_id)
+);
+create or replace function create_split(p_title text,p_total numeric,p_currency text,p_identifiers text[],p_days int default 7) returns uuid
+language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); s uuid; ids uuid[]:='{}'; i text; rid uuid; n int; share numeric; k int:=0; v text;
+begin
+  if uid is null then raise exception 'AUTH_REQUIRED'; end if;
+  perform assert_active(uid);
+  if p_total<=0 then raise exception 'INVALID_AMOUNT'; end if;
+  foreach i in array p_identifiers loop
+    v:=lower(trim(i)); continue when v='';
+    select id into rid from profiles where status='active' and id<>uid and (lower(email)=v or phone=trim(i) or lower(username)=v or id::text=v) limit 1;
+    if rid is null then raise exception 'RECIPIENT_NOT_FOUND'; end if;
+    if not (rid = any(ids)) then ids := ids || rid; end if;
+  end loop;
+  n := coalesce(array_length(ids,1),0);
+  if n<1 then raise exception 'PARTICIPANTS_REQUIRED'; end if;
+  share := round(p_total/n,2);
+  insert into split_payments(organizer_id,title,total,currency,deadline) values(uid,p_title,p_total,p_currency,now()+make_interval(days=>greatest(p_days,1))) returning id into s;
+  foreach rid in array ids loop
+    k:=k+1;
+    insert into split_participants(split_id,user_id,share) values(s,rid,case when k=n then p_total-share*(n-1) else share end);
+    perform notify(rid,'split','Partage de paiement',p_title||': votre part est de '||case when k=n then p_total-share*(n-1) else share end||' '||p_currency);
+  end loop;
+  return s;
+end $$;
+
+create or replace function settle_split_if_complete(p_split uuid) returns void language plpgsql security definer set search_path=public as $$
+declare s split_payments; v_tx uuid;
+begin
+  select * into s from split_payments where id=p_split for update;
+  if s.status<>'ouvert' then return; end if;
+  if exists(select 1 from split_participants where split_id=p_split and not paid) then return; end if;
+  v_tx := ledger_post('split_settlement',s.currency,s.total,0,s.organizer_id,null,'Split: '||s.title,'split:'||s.id,'{}'::jsonb,
+    jsonb_build_array(jsonb_build_object('account',sys_account('pending',s.currency),'direction','debit','amount',s.total),
+                      jsonb_build_object('account',user_acc(s.organizer_id,s.currency),'direction','credit','amount',s.total)));
+  update split_payments set status='regle' where id=p_split;
+  perform notify(s.organizer_id,'split','Partage réglé',s.title||': '||s.total||' '||s.currency||' reçus');
+end $$;
+
+create or replace function pay_split_share(p_split uuid) returns void language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); s split_payments; p split_participants; acc uuid; v_avail numeric; v_tx uuid;
+begin
+  if uid is null then raise exception 'AUTH_REQUIRED'; end if;
+  select * into s from split_payments where id=p_split;
+  if s.status<>'ouvert' or s.deadline<now() then raise exception 'SPLIT_CLOSED'; end if;
+  select * into p from split_participants where split_id=p_split and user_id=uid for update;
+  if not found then raise exception 'FORBIDDEN'; end if;
+  if p.paid then return; end if;
+  acc := user_acc(uid,s.currency);
+  perform 1 from ledger_accounts where id=acc for update;
+  select balance-reserved into v_avail from ledger_accounts where id=acc;
+  if v_avail<p.share then raise exception 'INSUFFICIENT_FUNDS'; end if;
+  v_tx := ledger_post('split_share',s.currency,p.share,0,uid,s.organizer_id,'Split: '||s.title,'splitshare:'||p.id,'{}'::jsonb,
+    jsonb_build_array(jsonb_build_object('account',acc,'direction','debit','amount',p.share),
+                      jsonb_build_object('account',sys_account('pending',s.currency),'direction','credit','amount',p.share)));
+  update split_participants set paid=true, paid_at=now(), ledger_tx_id=v_tx where id=p.id;
+  perform settle_split_if_complete(p_split);
+end $$;
+
+create or replace function cancel_split(p_split uuid) returns void language plpgsql security definer set search_path=public as $$
+declare s split_payments; p record;
+begin
+  select * into s from split_payments where id=p_split for update;
+  if not found or s.status<>'ouvert' then raise exception 'SPLIT_CLOSED'; end if;
+  if s.organizer_id<>auth.uid() and not is_admin() and s.deadline>=now() then raise exception 'FORBIDDEN'; end if;
+  for p in select * from split_participants where split_id=p_split and paid and not refunded loop
+    perform ledger_post('split_refund',s.currency,p.share,0,s.organizer_id,p.user_id,'Remboursement split: '||s.title,'splitref:'||p.id,'{}'::jsonb,
+      jsonb_build_array(jsonb_build_object('account',sys_account('pending',s.currency),'direction','debit','amount',p.share),
+                        jsonb_build_object('account',user_acc(p.user_id,s.currency),'direction','credit','amount',p.share)));
+    update split_participants set refunded=true where id=p.id;
+  end loop;
+  update split_payments set status='annule' where id=p_split;
+end $$;
+
+-- ===== Services (recharges, factures, produits numériques, chargement carte) =====
+create table if not exists service_orders(  -- couvre airtime_orders et digital_orders
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references profiles(id),
+  kind text not null check (kind in ('airtime','bill','digital','card_load')),
+  provider text not null, target text not null,
+  amount numeric(20,2) not null check (amount>0), currency text not null, fee numeric(20,2) not null default 0,
+  reference text not null unique, provider_reference text,
+  status text not null default 'en_attente' check (status in ('en_attente','en_traitement','confirmee','echouee','annulee')),
+  error text, ledger_tx_id uuid, metadata jsonb not null default '{}', created_at timestamptz not null default now()
+);
+create table if not exists digital_products(
+  id uuid primary key default gen_random_uuid(), vendor text not null, name text not null, description text,
+  price numeric(20,2) not null, currency text not null, available boolean not null default true, created_at timestamptz default now()
+);
+
+create or replace function create_service_order(p_kind text,p_provider text,p_target text,p_amount numeric,p_currency text,p_meta jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); v_fee numeric; acc uuid; v_avail numeric; o service_orders;
+begin
+  if uid is null then raise exception 'AUTH_REQUIRED'; end if;
+  perform assert_active(uid);
+  if p_amount<=0 or p_amount<>round(p_amount,2) then raise exception 'INVALID_AMOUNT'; end if;
+  v_fee := quote_fee('service_'||p_kind,p_amount,p_currency);
+  acc := user_acc(uid,p_currency);
+  perform 1 from ledger_accounts where id=acc for update;
+  select balance-reserved into v_avail from ledger_accounts where id=acc;
+  if v_avail<p_amount+v_fee then raise exception 'INSUFFICIENT_FUNDS'; end if;
+  update ledger_accounts set reserved=reserved+p_amount+v_fee where id=acc;
+  insert into service_orders(user_id,kind,provider,target,amount,currency,fee,reference,metadata)
+    values(uid,p_kind,p_provider,p_target,p_amount,p_currency,v_fee,'SVC-'||upper(encode(gen_random_bytes(6),'hex')),coalesce(p_meta,'{}')) returning * into o;
+  insert into balance_reservations(account_id,amount,ref_type,ref_id) values(acc,p_amount+v_fee,'service',o.id);
+  return jsonb_build_object('id',o.id,'reference',o.reference,'fee',o.fee);
+end $$;
+
+create or replace function finalize_service_order(p_reference text,p_success boolean,p_provider_ref text,p_error text) returns uuid
+language plpgsql security definer set search_path=public as $$
+declare o service_orders; acc uuid; v_com numeric; v_tx uuid;
+begin
+  select * into o from service_orders where reference=p_reference for update;
+  if not found then raise exception 'ORDER_NOT_FOUND'; end if;
+  if o.status in ('confirmee','echouee','annulee') then return o.ledger_tx_id; end if;
+  acc := user_acc(o.user_id,o.currency);
+  perform 1 from ledger_accounts where id=acc for update;
+  update ledger_accounts set reserved=reserved-(o.amount+o.fee) where id=acc;
+  update balance_reservations set status=case when p_success then 'consumed' else 'released' end where ref_type='service' and ref_id=o.id;
+  if p_success then
+    v_com := referral_total(o.user_id,o.fee);
+    v_tx := ledger_post(o.kind,o.currency,o.amount,o.fee,o.user_id,null,o.kind||' '||o.target,'svc:'||o.reference,jsonb_build_object('provider',o.provider,'target',o.target),
+      jsonb_build_array(jsonb_build_object('account',acc,'direction','debit','amount',o.amount+o.fee),
+                        jsonb_build_object('account',sys_account('provider_settlement',o.currency),'direction','credit','amount',o.amount)) || fee_entries(o.fee,v_com,o.currency));
+    update service_orders set status='confirmee', provider_reference=p_provider_ref, ledger_tx_id=v_tx where id=o.id;
+    perform referral_record(v_tx,o.user_id,o.fee,o.currency);
+    perform after_financial_tx(v_tx);
+    perform notify(o.user_id,o.kind,'Opération confirmée',o.kind||' '||o.target||' : '||o.amount||' '||o.currency);
+    return v_tx;
+  end if;
+  update service_orders set status='echouee', error=p_error where id=o.id;
+  perform notify(o.user_id,o.kind,'Opération échouée','Fonds libérés. '||coalesce(p_error,''));
+  return null;
+end $$;
+
+-- ===== Remboursements (écritures compensatoires, jamais de modification) =====
+create table if not exists refunds(
+  id uuid primary key default gen_random_uuid(), original_tx_id uuid not null unique references ledger_transactions(id),
+  refund_tx_id uuid, reason text, created_by uuid, created_at timestamptz default now()
+);
+create or replace function admin_refund(p_tx uuid,p_reason text) returns uuid language plpgsql security definer set search_path=public as $$
+declare t ledger_transactions; v_ent jsonb; v_new uuid; c record;
+begin
+  if not is_admin() then raise exception 'FORBIDDEN'; end if;
+  if coalesce(trim(p_reason),'')='' then raise exception 'REASON_REQUIRED'; end if;
+  select * into t from ledger_transactions where id=p_tx;
+  if not found then raise exception 'TX_NOT_FOUND'; end if;
+  if t.type in ('refund') then raise exception 'NOT_REFUNDABLE'; end if;
+  if exists(select 1 from refunds where original_tx_id=p_tx) then raise exception 'ALREADY_REFUNDED'; end if;
+  select jsonb_agg(jsonb_build_object('account',account_id,'direction',case direction when 'debit' then 'credit' else 'debit' end,'amount',amount)) into v_ent from ledger_entries where transaction_id=p_tx;
+  v_new := ledger_post('refund',t.currency,t.amount,0,t.initiator_id,t.counterparty_id,'Remboursement '||t.reference,'refund:'||p_tx,jsonb_build_object('original',p_tx,'reason',p_reason),v_ent);
+  insert into refunds(original_tx_id,refund_tx_id,reason,created_by) values(p_tx,v_new,p_reason,auth.uid());
+  update referral_commissions set status='annulee' where tx_id=p_tx and status<>'versee';
+  for c in select * from cashback_transactions where source_tx=p_tx and status='creditee' loop
+    perform ledger_post('cashback_reversal',c.currency,c.amount,0,c.user_id,null,'Reprise cashback','cbrev:'||c.id,'{}'::jsonb,
+      jsonb_build_array(jsonb_build_object('account',user_acc(c.user_id,c.currency),'direction','debit','amount',c.amount),
+                        jsonb_build_object('account',sys_account('cashback_pool',c.currency),'direction','credit','amount',c.amount)));
+    update cashback_transactions set status='reprise' where id=c.id;
+  end loop;
+  perform audit('refund','ledger_transactions',p_tx::text,p_reason,jsonb_build_object('refund_tx',v_new));
+  return v_new;
+end $$;
+
+-- ===== Budget & statistiques =====
+create table if not exists budgets(
+  user_id uuid not null references profiles(id) on delete cascade, currency text not null, monthly_limit numeric(20,2) not null check (monthly_limit>0), primary key(user_id,currency)
+);
+create or replace function set_budget(p_currency text,p_limit numeric) returns void language sql security definer set search_path=public as
+$$ insert into budgets(user_id,currency,monthly_limit) values(auth.uid(),p_currency,p_limit) on conflict(user_id,currency) do update set monthly_limit=excluded.monthly_limit $$;
+
+create or replace function spending_stats(p_from timestamptz,p_to timestamptz,p_currency text) returns jsonb
+language plpgsql stable security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); v_in numeric; v_out numeric; bytype jsonb; byday jsonb;
+begin
+  select coalesce(sum(net_amount) filter (where direction='credit'),0), coalesce(sum(net_amount) filter (where direction='debit'),0)
+    into v_in,v_out from v_my_transactions where currency=p_currency and created_at>=p_from and created_at<p_to and type not in ('refund');
+  select coalesce(jsonb_agg(jsonb_build_object('type',type,'total',tot) order by tot desc),'[]') into bytype from
+    (select type, sum(net_amount) tot from v_my_transactions where direction='debit' and currency=p_currency and created_at>=p_from and created_at<p_to group by type) q;
+  select coalesce(jsonb_agg(jsonb_build_object('day',d,'out',o,'in',i) order by d),'[]') into byday from
+    (select date_trunc('day',created_at)::date d, coalesce(sum(net_amount) filter (where direction='debit'),0) o, coalesce(sum(net_amount) filter (where direction='credit'),0) i
+       from v_my_transactions where currency=p_currency and created_at>=p_from and created_at<p_to group by 1) q;
+  return jsonb_build_object('income',v_in,'spending',v_out,'by_type',bytype,'by_day',byday);
+end $$;
+-- KATKOB 005 — parrainage, ambassadeurs, cashback, fidélité, missions, épargne
+create table if not exists referral_codes(  -- historique; le code actif est profiles.referral_code
+  id uuid primary key default gen_random_uuid(), user_id uuid not null references profiles(id) on delete cascade, code text not null unique, created_at timestamptz default now()
+);
+create table if not exists referral_relationships(
+  id uuid primary key default gen_random_uuid(),
+  referrer_id uuid not null references profiles(id), referee_id uuid not null unique references profiles(id),
+  created_at timestamptz not null default now(), check (referrer_id<>referee_id)
+);
+create table if not exists referral_commissions(
+  id uuid primary key default gen_random_uuid(),
+  tx_id uuid not null references ledger_transactions(id), beneficiary_id uuid not null references profiles(id), payer_id uuid not null references profiles(id),
+  level int not null check (level between 1 and 3), rate numeric(8,5) not null, amount numeric(20,4) not null, currency text not null,
+  status text not null default 'disponible' check (status in ('en_attente','confirmee','disponible','versee','annulee')),
+  paid_tx_id uuid, created_at timestamptz not null default now()
+);
+create index if not exists ix_refcom_ben on referral_commissions(beneficiary_id,status);
+create table if not exists ambassador_applications(
+  id uuid primary key default gen_random_uuid(), user_id uuid not null references profiles(id), motivation text, status text not null default 'en_attente' check (status in ('en_attente','approuvee','refusee')), created_at timestamptz default now()
+);
+create table if not exists ambassador_status_history(
+  id bigserial primary key, user_id uuid not null references profiles(id), is_ambassador boolean, is_elite boolean, active_direct int, created_at timestamptz default now()
+);
+create table if not exists referral_monthly_statistics(
+  user_id uuid not null references profiles(id), month text not null, active_direct int not null default 0, primary key(user_id,month)
+);
+
+create or replace function referral_plan(p_payer uuid,p_fee numeric) returns table(beneficiary uuid,lvl int,rate numeric,amount numeric)
+language plpgsql stable security definer set search_path=public as $$
+declare rules jsonb; v_launch boolean; l1 uuid; l2 uuid; l3 uuid; el boolean; r1 numeric;
+begin
+  if coalesce(p_fee,0)<=0 then return; end if;
+  select value into rules from application_settings where key='referral_rules';
+  v_launch := now() < ((select (value#>>'{}')::date from application_settings where key='launch_date')
+                       + make_interval(months=>(select (value#>>'{}')::int from application_settings where key='referral_launch_months')));
+  select referred_by into l1 from profiles where id=p_payer;
+  if l1 is null then return; end if;
+  select referred_by, is_elite into l2, el from profiles where id=l1;
+  -- note: l2 = parrain du parrain; el = statut Elite du parrain direct
+  if v_launch then
+    return query select l1,1,(rules->'launch'->>'l1')::numeric, round(p_fee*(rules->'launch'->>'l1')::numeric,4);
+    return;
+  end if;
+  r1 := case when el then (rules->'normal'->>'l1_elite')::numeric else (rules->'normal'->>'l1')::numeric end;
+  return query select l1,1,r1,round(p_fee*r1,4);
+  if l2 is not null then
+    return query select l2,2,(rules->'normal'->>'l2')::numeric, round(p_fee*(rules->'normal'->>'l2')::numeric,4);
+    select referred_by into l3 from profiles where id=l2;
+    if l3 is not null then return query select l3,3,(rules->'normal'->>'l3')::numeric, round(p_fee*(rules->'normal'->>'l3')::numeric,4); end if;
+  end if;
+end $$;
+
+create or replace function referral_total(p_payer uuid,p_fee numeric) returns numeric language sql stable security definer set search_path=public as
+$$ select coalesce(sum(amount),0) from referral_plan(p_payer,p_fee) $$;
+
+create or replace function referral_record(p_tx uuid,p_payer uuid,p_fee numeric,p_cur text) returns void language plpgsql security definer set search_path=public as $$
+declare r record;
+begin
+  for r in select * from referral_plan(p_payer,p_fee) where amount>0 loop
+    insert into referral_commissions(tx_id,beneficiary_id,payer_id,level,rate,amount,currency) values(p_tx,r.beneficiary,p_payer,r.lvl,r.rate,r.amount,p_cur);
+  end loop;
+end $$;
+
+create or replace function active_direct_count(p_uid uuid) returns int language sql stable security definer set search_path=public as $$
+  select count(distinct rr.referee_id)::int from referral_relationships rr
+  join ledger_transactions t on t.initiator_id=rr.referee_id and t.status='confirmee'
+   and t.type in ('transfer','deposit','withdrawal','merchant_payment','airtime','bill','digital','card_load')
+   and t.created_at>=date_trunc('month',now())
+  where rr.referrer_id=p_uid $$;
+
+create or replace function refresh_ambassador(p_uid uuid) returns void language plpgsql security definer set search_path=public as $$
+declare n int; rules jsonb; amb boolean; el boolean; p profiles;
+begin
+  select * into p from profiles where id=p_uid; if not found then return; end if;
+  select value into rules from application_settings where key='referral_rules';
+  n := active_direct_count(p_uid);
+  amb := p.is_ambassador or n>=(rules->>'ambassador_threshold')::int;
+  el := n>(rules->>'elite_threshold')::int;
+  insert into referral_monthly_statistics(user_id,month,active_direct) values(p_uid,to_char(now(),'YYYY-MM'),n)
+    on conflict(user_id,month) do update set active_direct=excluded.active_direct;
+  if amb is distinct from p.is_ambassador or el is distinct from p.is_elite then
+    update profiles set is_ambassador=amb, is_elite=el where id=p_uid;
+    insert into ambassador_status_history(user_id,is_ambassador,is_elite,active_direct) values(p_uid,amb,el,n);
+    if amb then insert into user_roles(user_id,role) values(p_uid,'ambassador') on conflict do nothing; end if;
+  end if;
+end $$;
+
+create or replace function referral_dashboard() returns jsonb language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); p profiles; rules jsonb; l1 int; l2 int; l3 int; n int; earn jsonb;
+begin
+  if uid is null then raise exception 'AUTH_REQUIRED'; end if;
+  perform refresh_ambassador(uid);
+  select * into p from profiles where id=uid;
+  select value into rules from application_settings where key='referral_rules';
+  select count(*) into l1 from referral_relationships where referrer_id=uid;
+  select count(*) into l2 from referral_relationships r2 join referral_relationships r1 on r1.referee_id=r2.referrer_id where r1.referrer_id=uid;
+  select count(*) into l3 from referral_relationships r3 join referral_relationships r2 on r2.referee_id=r3.referrer_id join referral_relationships r1 on r1.referee_id=r2.referrer_id where r1.referrer_id=uid;
+  n := active_direct_count(uid);
+  select coalesce(jsonb_agg(jsonb_build_object('currency',currency,'status',status,'total',tot)),'[]') into earn from
+    (select currency,status,sum(amount) tot from referral_commissions where beneficiary_id=uid group by 1,2) q;
+  return jsonb_build_object('code',p.referral_code,'direct',l1,'level2',l2,'level3',l3,'total',l1+l2+l3,'active_direct',n,
+    'is_ambassador',p.is_ambassador,'is_elite',p.is_elite,'ambassador_threshold',(rules->>'ambassador_threshold')::int,'elite_threshold',(rules->>'elite_threshold')::int,'earnings',earn);
+end $$;
+
+create or replace function claim_referral_earnings(p_currency text) returns numeric language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); tot numeric; v_tx uuid;
+begin
+  if uid is null then raise exception 'AUTH_REQUIRED'; end if;
+  perform assert_active(uid);
+  perform 1 from referral_commissions where beneficiary_id=uid and status='disponible' and currency=p_currency for update;
+  select coalesce(sum(amount),0) into tot from referral_commissions where beneficiary_id=uid and status='disponible' and currency=p_currency;
+  tot := round(tot,2);
+  if tot<=0 then raise exception 'NOTHING_TO_CLAIM'; end if;
+  v_tx := ledger_post('referral_payout',p_currency,tot,0,uid,null,'Gains de parrainage',null,'{}'::jsonb,
+    jsonb_build_array(jsonb_build_object('account',sys_account('commissions',p_currency),'direction','debit','amount',tot),
+                      jsonb_build_object('account',user_acc(uid,p_currency),'direction','credit','amount',tot)));
+  update referral_commissions set status='versee', paid_tx_id=v_tx where beneficiary_id=uid and status='disponible' and currency=p_currency;
+  return tot;
+end $$;
+
+create or replace function apply_ambassador(p_motivation text) returns void language sql security definer set search_path=public as
+$$ insert into ambassador_applications(user_id,motivation) values(auth.uid(),p_motivation) $$;
+create or replace function admin_review_ambassador(p_app uuid,p_approve boolean) returns void language plpgsql security definer set search_path=public as $$
+declare u uuid;
+begin
+  if not is_admin() then raise exception 'FORBIDDEN'; end if;
+  update ambassador_applications set status=case when p_approve then 'approuvee' else 'refusee' end where id=p_app returning user_id into u;
+  if p_approve then update profiles set is_ambassador=true where id=u; insert into user_roles(user_id,role) values(u,'ambassador') on conflict do nothing; end if;
+  insert into ambassador_status_history(user_id,is_ambassador,is_elite,active_direct) select id,is_ambassador,is_elite,0 from profiles where id=u;
+  perform audit('ambassador_review','ambassador_applications',p_app::text,null,jsonb_build_object('approve',p_approve));
+end $$;
+
+-- ===== Cashback =====
+create table if not exists cashback_campaigns(
+  id uuid primary key default gen_random_uuid(), name text not null, category text not null default 'merchant_payment', merchant_id uuid references profiles(id),
+  percent numeric(6,3) not null check (percent>0 and percent<=100), max_per_tx numeric(20,2), max_total numeric(20,2),
+  starts_at timestamptz not null default now(), ends_at timestamptz, active boolean not null default true
+);
+create table if not exists cashback_transactions(
+  id uuid primary key default gen_random_uuid(), user_id uuid not null references profiles(id), campaign_id uuid references cashback_campaigns(id),
+  source_tx uuid references ledger_transactions(id), amount numeric(20,4) not null, currency text not null,
+  status text not null default 'creditee' check (status in ('creditee','reprise')), created_at timestamptz default now()
+);
+create or replace function apply_cashback(p_tx uuid,p_user uuid,p_merchant uuid,p_amount numeric,p_cur text) returns void language plpgsql security definer set search_path=public as $$
+declare c record; v numeric; used numeric; v_ltx uuid;
+begin
+  for c in select * from cashback_campaigns where active and starts_at<=now() and (ends_at is null or ends_at>=now()) and category='merchant_payment' and (merchant_id is null or merchant_id=p_merchant) loop
+    v := round(p_amount*c.percent/100,2);
+    if c.max_per_tx is not null and v>c.max_per_tx then v:=c.max_per_tx; end if;
+    if c.max_total is not null then
+      select coalesce(sum(amount),0) into used from cashback_transactions where campaign_id=c.id and status='creditee';
+      if used+v>c.max_total then v:=greatest(c.max_total-used,0); end if;
+    end if;
+    continue when v<=0;
+    v_ltx := ledger_post('cashback',p_cur,v,0,p_user,null,'Cashback '||c.name,'cb:'||p_tx||':'||c.id,'{}'::jsonb,
+      jsonb_build_array(jsonb_build_object('account',sys_account('cashback_pool',p_cur),'direction','debit','amount',v),
+                        jsonb_build_object('account',user_acc(p_user,p_cur),'direction','credit','amount',v)));
+    insert into cashback_transactions(user_id,campaign_id,source_tx,amount,currency) values(p_user,c.id,p_tx,v,p_cur);
+    perform notify(p_user,'cashback','Cashback reçu',v||' '||p_cur||' — '||c.name);
+  end loop;
+end $$;
+
+-- ===== Fidélité, missions, récompenses =====
+create table if not exists loyalty_accounts(
+  user_id uuid primary key references profiles(id) on delete cascade, points_total int not null default 0, points_available int not null default 0, level text not null default 'Bronze'
+);
+create table if not exists loyalty_entries(
+  id bigserial primary key, user_id uuid not null references profiles(id) on delete cascade, points int not null, reason text, source_tx uuid, created_at timestamptz default now()
+);
+create table if not exists reward_catalog(
+  id uuid primary key default gen_random_uuid(), name text not null, description text, cost_points int not null check (cost_points>0),
+  kind text not null check (kind in ('cash','voucher')), value_amount numeric(20,2), currency text, active boolean not null default true
+);
+create table if not exists user_rewards(
+  id uuid primary key default gen_random_uuid(), user_id uuid not null references profiles(id), reward_id uuid not null references reward_catalog(id), points_spent int not null, created_at timestamptz default now()
+);
+create table if not exists gamification_missions(
+  id uuid primary key default gen_random_uuid(), code text unique not null, title text not null, description text, kind text not null check (kind in ('daily','monthly')),
+  trigger_type text not null default 'any', target_count int not null default 1, reward_points int not null default 10, active boolean not null default true
+);
+create table if not exists user_missions(
+  user_id uuid not null references profiles(id) on delete cascade, mission_id uuid not null references gamification_missions(id), period_key text not null,
+  progress int not null default 0, completed boolean not null default false, claimed boolean not null default false, primary key(user_id,mission_id,period_key)
+);
+
+create or replace function award_points(p_uid uuid,p_pts int,p_reason text,p_tx uuid) returns void language plpgsql security definer set search_path=public as $$
+begin
+  insert into loyalty_accounts(user_id) values(p_uid) on conflict do nothing;
+  update loyalty_accounts set points_total=points_total+greatest(p_pts,0), points_available=points_available+p_pts where user_id=p_uid;
+  update loyalty_accounts set level=case when points_total>=10000 then 'Platine' when points_total>=2000 then 'Or' when points_total>=500 then 'Argent' else 'Bronze' end where user_id=p_uid;
+  insert into loyalty_entries(user_id,points,reason,source_tx) values(p_uid,p_pts,p_reason,p_tx);
+end $$;
+
+create or replace function bump_missions(p_uid uuid,p_type text) returns void language plpgsql security definer set search_path=public as $$
+declare m record; k text;
+begin
+  for m in select * from gamification_missions where active and trigger_type in ('any',p_type) loop
+    k := to_char(now(), case m.kind when 'daily' then 'YYYY-MM-DD' else 'YYYY-MM' end);
+    insert into user_missions(user_id,mission_id,period_key,progress,completed) values(p_uid,m.id,k,1,m.target_count<=1)
+      on conflict(user_id,mission_id,period_key) do update set progress=user_missions.progress+1, completed=(user_missions.progress+1)>=m.target_count;
+  end loop;
+end $$;
+
+create or replace function claim_mission(p_mission uuid) returns int language plpgsql security definer set search_path=public as $$
+declare m gamification_missions; k text; um user_missions;
+begin
+  select * into m from gamification_missions where id=p_mission;
+  k := to_char(now(), case m.kind when 'daily' then 'YYYY-MM-DD' else 'YYYY-MM' end);
+  select * into um from user_missions where user_id=auth.uid() and mission_id=p_mission and period_key=k for update;
+  if not found or not um.completed or um.claimed then raise exception 'MISSION_NOT_CLAIMABLE'; end if;
+  update user_missions set claimed=true where user_id=auth.uid() and mission_id=p_mission and period_key=k;
+  perform award_points(auth.uid(),m.reward_points,'mission:'||m.code,null);
+  return m.reward_points;
+end $$;
+
+create or replace function redeem_reward(p_reward uuid) returns void language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); r reward_catalog; la loyalty_accounts;
+begin
+  select * into r from reward_catalog where id=p_reward and active;
+  if not found then raise exception 'REWARD_NOT_FOUND'; end if;
+  select * into la from loyalty_accounts where user_id=uid for update;
+  if not found or la.points_available<r.cost_points then raise exception 'INSUFFICIENT_POINTS'; end if;
+  perform award_points(uid,-r.cost_points,'reward:'||r.name,null);
+  insert into user_rewards(user_id,reward_id,points_spent) values(uid,p_reward,r.cost_points);
+  if r.kind='cash' then
+    perform ledger_post('reward',r.currency,r.value_amount,0,uid,null,'Récompense: '||r.name,null,'{}'::jsonb,
+      jsonb_build_array(jsonb_build_object('account',sys_account('cashback_pool',r.currency),'direction','debit','amount',r.value_amount),
+                        jsonb_build_object('account',user_acc(uid,r.currency),'direction','credit','amount',r.value_amount)));
+  end if;
+end $$;
+
+create or replace function leaderboard() returns table(rank bigint,display text,points int,level text,is_me boolean) language sql stable security definer set search_path=public as $$
+  select row_number() over(order by l.points_total desc), coalesce(split_part(nullif(p.full_name,''),' ',1),'Membre')||' '||coalesce(left(nullif(split_part(p.full_name,' ',2),''),1)||'.',''),
+         l.points_total, l.level, l.user_id=auth.uid()
+  from loyalty_accounts l join profiles p on p.id=l.user_id where l.points_total>0 order by l.points_total desc limit 20 $$;
+
+-- ===== Épargne (compartiment du portefeuille, pas un dépôt bancaire) =====
+create table if not exists savings_goals(
+  id uuid primary key default gen_random_uuid(), user_id uuid not null references profiles(id) on delete cascade, name text not null,
+  target_amount numeric(20,2) not null check (target_amount>0), currency text not null, saved numeric(20,2) not null default 0 check (saved>=0),
+  auto_percent numeric(6,3) not null default 0, auto_fixed numeric(20,2) not null default 0, target_date date,
+  status text not null default 'actif' check (status in ('actif','atteint','clos')), created_at timestamptz default now()
+);
+create table if not exists savings_entries(
+  id bigserial primary key, goal_id uuid not null references savings_goals(id) on delete cascade, user_id uuid not null, amount numeric(20,2) not null, kind text not null, created_at timestamptz default now()
+);
+create or replace function create_savings_goal(p_name text,p_target numeric,p_currency text,p_percent numeric,p_fixed numeric,p_date date) returns uuid language plpgsql security definer set search_path=public as $$
+declare g uuid;
+begin
+  if auth.uid() is null then raise exception 'AUTH_REQUIRED'; end if;
+  insert into savings_goals(user_id,name,target_amount,currency,auto_percent,auto_fixed,target_date) values(auth.uid(),p_name,p_target,p_currency,coalesce(p_percent,0),coalesce(p_fixed,0),p_date) returning id into g;
+  return g;
+end $$;
+create or replace function move_to_goal(p_uid uuid,p_goal uuid,p_amount numeric,p_kind text) returns void language plpgsql security definer set search_path=public as $$
+declare g savings_goals; acc uuid; v_avail numeric;
+begin
+  select * into g from savings_goals where id=p_goal and user_id=p_uid for update;
+  if not found or g.status='clos' then raise exception 'GOAL_NOT_FOUND'; end if;
+  acc := user_acc(p_uid,g.currency);
+  perform 1 from ledger_accounts where id=acc for update;
+  if p_amount>0 then
+    select balance-reserved into v_avail from ledger_accounts where id=acc;
+    if v_avail<p_amount then if p_kind='auto' then return; end if; raise exception 'INSUFFICIENT_FUNDS'; end if;
+  else
+    if g.saved < -p_amount then raise exception 'INSUFFICIENT_SAVINGS'; end if;
+  end if;
+  update ledger_accounts set reserved=reserved+p_amount where id=acc;
+  update savings_goals set saved=saved+p_amount, status=case when saved+p_amount>=target_amount then 'atteint' else 'actif' end where id=p_goal;
+  insert into savings_entries(goal_id,user_id,amount,kind) values(p_goal,p_uid,p_amount,p_kind);
+end $$;
+create or replace function deposit_to_goal(p_goal uuid,p_amount numeric) returns void language plpgsql security definer set search_path=public as $$
+begin if p_amount<=0 then raise exception 'INVALID_AMOUNT'; end if; perform move_to_goal(auth.uid(),p_goal,p_amount,'manuel'); end $$;
+create or replace function withdraw_from_goal(p_goal uuid,p_amount numeric) returns void language plpgsql security definer set search_path=public as $$
+begin if p_amount<=0 then raise exception 'INVALID_AMOUNT'; end if; perform move_to_goal(auth.uid(),p_goal,-p_amount,'retrait'); end $$;
+create or replace function apply_savings_rules(p_uid uuid,p_cur text,p_amount numeric,p_tx uuid) returns void language plpgsql security definer set search_path=public as $$
+declare g record; v numeric;
+begin
+  for g in select * from savings_goals where user_id=p_uid and currency=p_cur and status='actif' and (auto_percent>0 or auto_fixed>0) loop
+    v := least(round(p_amount*g.auto_percent/100,2)+g.auto_fixed, g.target_amount-g.saved);
+    if v>0 then perform move_to_goal(p_uid,g.id,v,'auto'); end if;
+  end loop;
+end $$;
+
+-- ===== Post-traitement après transaction financière =====
+create or replace function after_financial_tx(p_tx uuid) returns void language plpgsql security definer set search_path=public as $$
+declare t ledger_transactions; pts numeric; rate numeric; ref uuid;
+begin
+  select * into t from ledger_transactions where id=p_tx;
+  if t.initiator_id is null then return; end if;
+  if t.type in ('transfer','deposit','withdrawal','merchant_payment','airtime','bill','digital','card_load') then
+    select (value->>t.currency)::numeric into rate from application_settings where key='points_rules';
+    pts := floor(t.amount*coalesce(rate,0));
+    if pts>0 then perform award_points(t.initiator_id,pts::int,'tx:'||t.type,p_tx); end if;
+    perform bump_missions(t.initiator_id,t.type);
+    select referred_by into ref from profiles where id=t.initiator_id;
+    if ref is not null then perform refresh_ambassador(ref); end if;
+  end if;
+  if t.type='deposit' then perform apply_savings_rules(t.initiator_id,t.currency,t.amount-t.fee,p_tx);
+  elsif t.type='transfer' and t.counterparty_id is not null then perform apply_savings_rules(t.counterparty_id,t.currency,t.amount,p_tx); end if;
+end $$;
+-- KATKOB 006 — cartes (sans données PCI), abonnements, entreprises
+create table if not exists card_issuers(
+  id uuid primary key default gen_random_uuid(), name text not null unique, state text not null default 'configuration_requise', created_at timestamptz default now()
+);
+create table if not exists cards(
+  id uuid primary key default gen_random_uuid(), user_id uuid not null references profiles(id), business_id uuid, issuer_id uuid references card_issuers(id),
+  brand text not null check (brand in ('visa','mastercard')), last4 text, expiry_month int, expiry_year int, holder_name text, label text, currency text not null default 'USD',
+  status text not null default 'demandee' check (status in ('demandee','active','suspendue','bloquee','fermee','refusee')),
+  issuer_card_token text,  -- jeton fourni par l'émetteur; jamais de PAN/CVV ici
+  daily_limit numeric(20,2), monthly_limit numeric(20,2), per_tx_limit numeric(20,2),
+  controls jsonb not null default '{"online":true,"atm":true,"contactless":true}',
+  created_at timestamptz not null default now()
+);
+create table if not exists card_limits(card_id uuid primary key references cards(id) on delete cascade, daily numeric(20,2), monthly numeric(20,2), per_tx numeric(20,2), updated_at timestamptz default now());
+create table if not exists card_transactions(
+  id uuid primary key default gen_random_uuid(), card_id uuid not null references cards(id), user_id uuid not null references profiles(id),
+  merchant_name text not null, mcc text, amount numeric(20,2) not null, currency text not null,
+  status text not null default 'autorisee' check (status in ('autorisee','refusee','annulee','remboursee')),
+  is_recurring boolean not null default false, external_ref text unique, occurred_at timestamptz not null default now()
+);
+create table if not exists card_authorizations(id uuid primary key default gen_random_uuid(), card_id uuid references cards(id), external_ref text unique, amount numeric(20,2), currency text, merchant_name text, status text, created_at timestamptz default now());
+create table if not exists card_events(id bigserial primary key, card_id uuid references cards(id), event text not null, payload jsonb, created_at timestamptz default now());
+create table if not exists card_disputes(
+  id uuid primary key default gen_random_uuid(), card_tx_id uuid not null references card_transactions(id), user_id uuid not null references profiles(id),
+  reason text not null, status text not null default 'ouverte' check (status in ('ouverte','en_cours','acceptee','refusee')), created_at timestamptz default now()
+);
+create index if not exists ix_cardtx_user on card_transactions(user_id,occurred_at desc);
+create or replace function open_card_dispute(p_card_tx uuid,p_reason text) returns uuid language plpgsql security definer set search_path=public as $$
+declare d uuid;
+begin
+  if not exists(select 1 from card_transactions where id=p_card_tx and user_id=auth.uid()) then raise exception 'FORBIDDEN'; end if;
+  insert into card_disputes(card_tx_id,user_id,reason) values(p_card_tx,auth.uid(),p_reason) returning id into d;
+  perform create_ticket('Contestation de transaction carte','carte','Contestation ouverte: '||p_reason);
+  return d;
+end $$;
+
+-- ===== Abonnements =====
+create table if not exists recurring_merchants(id uuid primary key default gen_random_uuid(), name text unique not null, cancellation_url text, created_at timestamptz default now());
+create table if not exists user_subscriptions(
+  id uuid primary key default gen_random_uuid(), user_id uuid not null references profiles(id) on delete cascade, merchant_name text not null,
+  amount numeric(20,2) not null, currency text not null,
+  frequency text not null check (frequency in ('hebdomadaire','mensuel','trimestriel','annuel')),
+  next_due date, last_seen date, status text not null default 'actif' check (status in ('actif','ignore','annulation_demandee','annule')),
+  alert_days int not null default 3, price_cap numeric(20,2), created_at timestamptz default now(), unique(user_id,merchant_name,currency)
+);
+create table if not exists recurring_payment_events(id bigserial primary key, user_id uuid, merchant_name text, amount numeric, currency text, status text, created_at timestamptz default now());
+create table if not exists subscription_alerts(id bigserial primary key, user_id uuid not null, subscription_id uuid references user_subscriptions(id) on delete cascade, kind text not null, message text, created_at timestamptz default now());
+create table if not exists merchant_authorizations(id uuid primary key default gen_random_uuid(), user_id uuid not null references profiles(id), merchant_name text not null, token_ref text, status text default 'active', created_at timestamptz default now());
+
+create or replace function detect_recurring() returns int language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); r record; fr text; n int:=0; ex user_subscriptions;
+begin
+  if uid is null then raise exception 'AUTH_REQUIRED'; end if;
+  for r in
+    select merchant_name, currency, count(*) c, avg(amount)::numeric(20,2) a, (array_agg(amount order by occurred_at desc))[1] last_amount, max(occurred_at)::date last_seen,
+           (extract(epoch from (max(occurred_at)-min(occurred_at)))/86400.0/nullif(count(*)-1,0)) gap
+    from card_transactions where user_id=uid and status='autorisee' group by merchant_name,currency
+    having count(*)>=2 and (max(amount)-min(amount))<=0.15*avg(amount)
+  loop
+    fr := case when r.gap between 5 and 9 then 'hebdomadaire' when r.gap between 25 and 35 then 'mensuel' when r.gap between 85 and 95 then 'trimestriel' when r.gap between 350 and 380 then 'annuel' end;
+    continue when fr is null;
+    select * into ex from user_subscriptions where user_id=uid and merchant_name=r.merchant_name and currency=r.currency;
+    if found and abs(ex.amount-r.last_amount)>0.01*ex.amount then
+      insert into subscription_alerts(user_id,subscription_id,kind,message) values(uid,ex.id,'changement_montant',r.merchant_name||': '||ex.amount||' → '||r.last_amount);
+      perform notify(uid,'subscription','Montant d''abonnement modifié',r.merchant_name||': '||ex.amount||' → '||r.last_amount);
+    end if;
+    insert into user_subscriptions(user_id,merchant_name,amount,currency,frequency,last_seen,next_due)
+      values(uid,r.merchant_name,r.last_amount,r.currency,fr,r.last_seen,r.last_seen+round(r.gap)::int)
+      on conflict(user_id,merchant_name,currency) do update set amount=excluded.amount, frequency=excluded.frequency, last_seen=excluded.last_seen, next_due=excluded.next_due;
+    n:=n+1;
+  end loop;
+  return n;
+end $$;
+create or replace function update_subscription_alerts(p_sub uuid,p_days int,p_cap numeric) returns void language sql security definer set search_path=public as
+$$ update user_subscriptions set alert_days=greatest(p_days,0), price_cap=p_cap where id=p_sub and user_id=auth.uid() $$;
+create or replace function request_merchant_cancellation(p_sub uuid) returns void language plpgsql security definer set search_path=public as $$
+declare s user_subscriptions;
+begin
+  select * into s from user_subscriptions where id=p_sub and user_id=auth.uid();
+  if not found then raise exception 'FORBIDDEN'; end if;
+  update user_subscriptions set status='annulation_demandee' where id=p_sub;
+  perform create_ticket('Annulation d''abonnement: '||s.merchant_name,'abonnement','Demande d''aide pour annuler '||s.merchant_name||' ('||s.amount||' '||s.currency||'). Bloquer la carte n''annule pas l''abonnement chez le commerçant.');
+end $$;
+create or replace function notify_subscriptions_due() returns int language plpgsql security definer set search_path=public as $$
+declare r record; n int:=0;
+begin
+  for r in select * from user_subscriptions where status='actif' and next_due is not null and next_due<=current_date+alert_days and next_due>=current_date loop
+    if not exists(select 1 from subscription_alerts where subscription_id=r.id and kind='echeance' and created_at::date=current_date) then
+      insert into subscription_alerts(user_id,subscription_id,kind,message) values(r.user_id,r.id,'echeance',r.merchant_name||' le '||r.next_due);
+      perform notify(r.user_id,'subscription','Échéance proche',r.merchant_name||': '||r.amount||' '||r.currency||' le '||r.next_due); n:=n+1;
+    end if;
+  end loop; return n;
+end $$;
+
+-- ===== Entreprises =====
+create table if not exists businesses(
+  id uuid primary key default gen_random_uuid(), owner_id uuid not null references profiles(id), legal_name text not null, country text default 'HT', address text, legal_id text,
+  status text not null default 'en_verification' check (status in ('en_verification','verifie','refuse','suspendu')), created_at timestamptz default now()
+);
+alter table ledger_accounts drop constraint if exists fk_acc_business;
+alter table ledger_accounts add constraint fk_acc_business foreign key (business_id) references businesses(id);
+alter table payment_requests drop constraint if exists fk_pr_business;
+alter table payment_requests add constraint fk_pr_business foreign key (business_id) references businesses(id);
+alter table cards drop constraint if exists fk_card_business;
+alter table cards add constraint fk_card_business foreign key (business_id) references businesses(id);
+
+create table if not exists business_roles(role text primary key, label text);
+create table if not exists business_permissions(role text references business_roles(role), permission text, primary key(role,permission));
+create table if not exists business_members(
+  business_id uuid not null references businesses(id) on delete cascade, user_id uuid not null references profiles(id),
+  role text not null references business_roles(role), active boolean not null default true, invited_by uuid, created_at timestamptz default now(), primary key(business_id,user_id)
+);
+create table if not exists business_cards(card_id uuid primary key references cards(id), business_id uuid not null references businesses(id), assigned_to uuid references profiles(id));
+create table if not exists business_invoices(
+  id uuid primary key default gen_random_uuid(), business_id uuid not null references businesses(id), number text, customer text, amount numeric(20,2) not null, currency text not null,
+  due_date date, status text not null default 'emise' check (status in ('emise','payee','annulee')), payment_request_id uuid references payment_requests(id), created_at timestamptz default now()
+);
+create table if not exists bulk_payment_batches(
+  id uuid primary key default gen_random_uuid(), business_id uuid not null references businesses(id), created_by uuid not null references profiles(id), approved_by uuid,
+  title text, currency text not null, total numeric(20,2) not null default 0,
+  status text not null default 'en_approbation' check (status in ('en_approbation','approuve','traite','partiel','annule')), created_at timestamptz default now()
+);
+create table if not exists bulk_payment_items(
+  id uuid primary key default gen_random_uuid(), batch_id uuid not null references bulk_payment_batches(id) on delete cascade, recipient_input text not null, recipient_id uuid references profiles(id),
+  amount numeric(20,2) not null, note text, status text not null default 'en_attente' check (status in ('en_attente','paye','echoue','invalide')), error text, ledger_tx_id uuid
+);
+create table if not exists api_keys_metadata(
+  id uuid primary key default gen_random_uuid(), business_id uuid not null references businesses(id) on delete cascade, name text, key_prefix text not null, key_hash text not null unique,
+  scopes text[] not null default '{payments:create,payments:read}', revoked boolean not null default false, last_used_at timestamptz, created_at timestamptz default now()
+);
+create table if not exists api_logs(id bigserial primary key, business_id uuid, key_id uuid, route text, status int, created_at timestamptz default now());
+
+insert into business_roles(role,label) values('owner','Propriétaire'),('admin','Administrateur'),('accountant','Comptable'),('manager','Gestionnaire'),('employee','Collaborateur'),('viewer','Lecteur') on conflict do nothing;
+insert into business_permissions(role,permission)
+select r,p from (values
+ ('owner','view'),('owner','invoice'),('owner','fund'),('owner','withdraw'),('owner','create_batch'),('owner','approve_batch'),('owner','process_batch'),('owner','manage_members'),('owner','manage_keys'),('owner','cards'),('owner','export'),
+ ('admin','view'),('admin','invoice'),('admin','fund'),('admin','create_batch'),('admin','approve_batch'),('admin','process_batch'),('admin','manage_members'),('admin','manage_keys'),('admin','cards'),('admin','export'),
+ ('accountant','view'),('accountant','invoice'),('accountant','approve_batch'),('accountant','export'),
+ ('manager','view'),('manager','invoice'),('manager','create_batch'),('manager','cards'),
+ ('employee','cards_own'),
+ ('viewer','view')) as t(r,p) on conflict do nothing;
+
+create or replace function is_business_member(p_biz uuid) returns boolean language sql stable security definer set search_path=public as
+$$ select exists(select 1 from business_members where business_id=p_biz and user_id=auth.uid() and active) $$;
+create or replace function has_business_perm(p_biz uuid,p_perm text) returns boolean language sql stable security definer set search_path=public as
+$$ select exists(select 1 from business_members m join business_permissions bp on bp.role=m.role where m.business_id=p_biz and m.user_id=auth.uid() and m.active and bp.permission=p_perm) $$;
+
+create or replace function create_business(p_name text,p_country text,p_address text,p_legal_id text) returns uuid language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); b uuid;
+begin
+  if uid is null then raise exception 'AUTH_REQUIRED'; end if;
+  perform assert_active(uid);
+  if coalesce(trim(p_name),'')='' then raise exception 'NAME_REQUIRED'; end if;
+  insert into businesses(owner_id,legal_name,country,address,legal_id) values(uid,p_name,p_country,p_address,p_legal_id) returning id into b;
+  insert into business_members(business_id,user_id,role) values(b,uid,'owner');
+  insert into ledger_accounts(kind,business_id,currency) values('business',b,'HTG'),('business',b,'USD');
+  insert into user_roles(user_id,role) values(uid,'business') on conflict do nothing;
+  return b;
+end $$;
+create or replace function admin_review_business(p_biz uuid,p_status text,p_note text) returns void language plpgsql security definer set search_path=public as $$
+begin
+  if not is_admin() then raise exception 'FORBIDDEN'; end if;
+  update businesses set status=p_status where id=p_biz;
+  perform notify((select owner_id from businesses where id=p_biz),'business','Entreprise','Statut: '||p_status||coalesce(' — '||p_note,''));
+  perform audit('business_review','businesses',p_biz::text,p_note,jsonb_build_object('status',p_status));
+end $$;
+create or replace function invite_business_member(p_biz uuid,p_email text,p_role text) returns void language plpgsql security definer set search_path=public as $$
+declare u uuid;
+begin
+  if not has_business_perm(p_biz,'manage_members') then raise exception 'FORBIDDEN'; end if;
+  if p_role='owner' then raise exception 'FORBIDDEN'; end if;
+  select id into u from profiles where lower(email)=lower(trim(p_email));
+  if u is null then raise exception 'RECIPIENT_NOT_FOUND'; end if;
+  insert into business_members(business_id,user_id,role,invited_by) values(p_biz,u,p_role,auth.uid()) on conflict(business_id,user_id) do update set role=excluded.role, active=true;
+  perform notify(u,'business','Invitation entreprise','Vous avez été ajouté à une entreprise avec le rôle '||p_role);
+end $$;
+
+create or replace function business_fund(p_biz uuid,p_amount numeric,p_currency text) returns uuid language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); a uuid; b uuid; v_avail numeric;
+begin
+  if not has_business_perm(p_biz,'fund') then raise exception 'FORBIDDEN'; end if;
+  if p_amount<=0 or p_amount<>round(p_amount,2) then raise exception 'INVALID_AMOUNT'; end if;
+  a := user_acc(uid,p_currency); select id into b from ledger_accounts where business_id=p_biz and currency=p_currency;
+  perform 1 from ledger_accounts where id in (a,b) order by id for update;
+  select balance-reserved into v_avail from ledger_accounts where id=a;
+  if v_avail<p_amount then raise exception 'INSUFFICIENT_FUNDS'; end if;
+  return ledger_post('business_fund',p_currency,p_amount,0,uid,null,'Approvisionnement entreprise',null,jsonb_build_object('business_id',p_biz),
+    jsonb_build_array(jsonb_build_object('account',a,'direction','debit','amount',p_amount),jsonb_build_object('account',b,'direction','credit','amount',p_amount)));
+end $$;
+create or replace function business_withdraw(p_biz uuid,p_amount numeric,p_currency text) returns uuid language plpgsql security definer set search_path=public as $$
+declare uid uuid:=auth.uid(); a uuid; b uuid; v_avail numeric;
+begin
+  if not has_business_perm(p_biz,'withdraw') then raise exception 'FORBIDDEN'; end if;
+  if p_amount<=0 or p_amount<>round(p_amount,2) then raise exception 'INVALID_AMOUNT'; end if;
+  a := user_acc(uid,p_currency); select id into b from ledger_accounts where business_id=p_biz and currency=p_currency;
+  perform 1 from ledger_accounts where id in (a,b) order by id for update;
+  select balance-reserved into v_avail from ledger_accounts where id=b;
+  if v_avail<p_amount then raise exception 'INSUFFICIENT_FUNDS'; end if;
+  return ledger_post('business_withdraw',p_currency,p_amount,0,uid,null,'Retrait entreprise',null,jsonb_build_object('business_id',p_biz),
+    jsonb_build_array(jsonb_build_object('account',b,'direction','debit','amount',p_amount),jsonb_build_object('account',a,'direction','credit','amount',p_amount)));
+end $$;
+
+create or replace function create_business_payment_request(p_biz uuid,p_amount numeric,p_currency text,p_note text,p_customer text default null) returns jsonb
+language plpgsql security definer set search_path=public as $$
+declare r payment_requests; inv uuid;
+begin
+  if not has_business_perm(p_biz,'invoice') then raise exception 'FORBIDDEN'; end if;
+  if (select status from businesses where id=p_biz)<>'verifie' then raise exception 'BUSINESS_NOT_VERIFIED'; end if;
+  if p_amount<=0 or p_amount<>round(p_amount,2) then raise exception 'INVALID_AMOUNT'; end if;
+  insert into payment_requests(merchant_id,business_id,amount,currency,note) values((select owner_id from businesses where id=p_biz),p_biz,p_amount,p_currency,p_note) returning * into r;
+  insert into business_invoices(business_id,number,customer,amount,currency,payment_request_id) values(p_biz,'INV-'||to_char(now(),'YYMMDD')||'-'||substr(r.code,3,4),p_customer,p_amount,p_currency,r.id);
+  return jsonb_build_object('code',r.code,'amount',r.amount,'currency',r.currency);
+end $$;
+
+create or replace function create_bulk_batch(p_biz uuid,p_currency text,p_title text,p_items jsonb) returns uuid language plpgsql security definer set search_path=public as $$
+declare b uuid; it jsonb; rid uuid; v text; tot numeric:=0; amt numeric;
+begin
+  if not has_business_perm(p_biz,'create_batch') then raise exception 'FORBIDDEN'; end if;
+  if (select status from businesses where id=p_biz)<>'verifie' then raise exception 'BUSINESS_NOT_VERIFIED'; end if;
+  insert into bulk_payment_batches(business_id,created_by,title,currency) values(p_biz,auth.uid(),p_title,p_currency) returning id into b;
+  for it in select * from jsonb_array_elements(p_items) loop
+    v := lower(trim(it->>'recipient')); amt := (it->>'amount')::numeric; rid := null;
+    select id into rid from profiles where status='active' and (lower(email)=v or phone=trim(it->>'recipient') or lower(username)=v or id::text=v) limit 1;
+    insert into bulk_payment_items(batch_id,recipient_input,recipient_id,amount,note,status,error)
+      values(b,it->>'recipient',rid,amt,it->>'note',case when rid is null or amt<=0 then 'invalide' else 'en_attente' end,case when rid is null then 'Bénéficiaire introuvable' when amt<=0 then 'Montant invalide' end);
+    if rid is not null and amt>0 then tot:=tot+amt; end if;
+  end loop;
+  update bulk_payment_batches set total=tot where id=b;
+  return b;
+end $$;
+create or replace function approve_bulk_batch(p_batch uuid) returns void language plpgsql security definer set search_path=public as $$
+declare bt bulk_payment_batches; approvers int;
+begin
+  select * into bt from bulk_payment_batches where id=p_batch for update;
+  if not has_business_perm(bt.business_id,'approve_batch') then raise exception 'FORBIDDEN'; end if;
+  if bt.status<>'en_approbation' then raise exception 'BATCH_STATE'; end if;
+  select count(*) into approvers from business_members m join business_permissions bp on bp.role=m.role and bp.permission='approve_batch' where m.business_id=bt.business_id and m.active;
+  if bt.created_by=auth.uid() and approvers>1 then raise exception 'SECOND_APPROVER_REQUIRED'; end if;
+  update bulk_payment_batches set status='approuve', approved_by=auth.uid() where id=p_batch;
+end $$;
+create or replace function process_bulk_batch(p_batch uuid) returns jsonb language plpgsql security definer set search_path=public as $$
+declare bt bulk_payment_batches; it record; bacc uuid; v_fee numeric; v_com numeric; v_tx uuid; ok int:=0; ko int:=0; v_avail numeric;
+begin
+  select * into bt from bulk_payment_batches where id=p_batch for update;
+  if not has_business_perm(bt.business_id,'process_batch') then raise exception 'FORBIDDEN'; end if;
+  if bt.status not in ('approuve','partiel') then raise exception 'BATCH_STATE'; end if;
+  select id into bacc from ledger_accounts where business_id=bt.business_id and currency=bt.currency;
+  for it in select * from bulk_payment_items where batch_id=p_batch and status in ('en_attente','echoue') loop
+    begin
+      perform 1 from ledger_accounts where id=bacc for update;
+      v_fee := quote_fee('bulk_payment',it.amount,bt.currency);
+      select balance-reserved into v_avail from ledger_accounts where id=bacc;
+      if v_avail<it.amount+v_fee then raise exception 'INSUFFICIENT_FUNDS'; end if;
+      v_com := referral_total((select owner_id from businesses where id=bt.business_id),v_fee);
+      v_tx := ledger_post('bulk_payment',bt.currency,it.amount,v_fee,auth.uid(),it.recipient_id,coalesce(it.note,bt.title),'bulk:'||it.id,jsonb_build_object('batch',p_batch,'business_id',bt.business_id),
+        jsonb_build_array(jsonb_build_object('account',bacc,'direction','debit','amount',it.amount+v_fee),jsonb_build_object('account',user_acc(it.recipient_id,bt.currency),'direction','credit','amount',it.amount)) || fee_entries(v_fee,v_com,bt.currency));
+      update bulk_payment_items set status='paye', ledger_tx_id=v_tx, error=null where id=it.id;
+      perform notify(it.recipient_id,'payment','Paiement reçu',it.amount||' '||bt.currency);
+      ok:=ok+1;
+    exception when others then
+      update bulk_payment_items set status='echoue', error=sqlerrm where id=it.id; ko:=ko+1;
+    end;
+  end loop;
+  update bulk_payment_batches set status=case when ko=0 then 'traite' else 'partiel' end where id=p_batch;
+  return jsonb_build_object('paid',ok,'failed',ko);
+end $$;
+
+create or replace function create_business_api_key(p_biz uuid,p_name text) returns text language plpgsql security definer set search_path=public as $$
+declare k text;
+begin
+  if not has_business_perm(p_biz,'manage_keys') then raise exception 'FORBIDDEN'; end if;
+  k := 'ktk_live_'||encode(gen_random_bytes(24),'hex');
+  insert into api_keys_metadata(business_id,name,key_prefix,key_hash) values(p_biz,p_name,left(k,13),encode(digest(k,'sha256'),'hex'));
+  return k;  -- affichée une seule fois
+end $$;
+create or replace function revoke_business_api_key(p_key uuid) returns void language plpgsql security definer set search_path=public as $$
+begin
+  if not has_business_perm((select business_id from api_keys_metadata where id=p_key),'manage_keys') then raise exception 'FORBIDDEN'; end if;
+  update api_keys_metadata set revoked=true where id=p_key;
+end $$;
+-- Utilisées uniquement par l'Edge Function business-api (service_role)
+create or replace function api_auth(p_key text) returns jsonb language plpgsql security definer set search_path=public as $$
+declare k api_keys_metadata; cnt int;
+begin
+  select * into k from api_keys_metadata where key_hash=encode(digest(p_key,'sha256'),'hex') and not revoked;
+  if not found then raise exception 'API_KEY_INVALID'; end if;
+  select count(*) into cnt from api_logs where key_id=k.id and created_at>now()-interval '1 minute';
+  if cnt>=120 then raise exception 'RATE_LIMIT'; end if;
+  update api_keys_metadata set last_used_at=now() where id=k.id;
+  return jsonb_build_object('key_id',k.id,'business_id',k.business_id);
+end $$;
+create or replace function api_create_payment(p_business uuid,p_key uuid,p_amount numeric,p_currency text,p_note text,p_ext text) returns jsonb language plpgsql security definer set search_path=public as $$
+declare r payment_requests;
+begin
+  if (select status from businesses where id=p_business)<>'verifie' then raise exception 'BUSINESS_NOT_VERIFIED'; end if;
+  if p_amount<=0 or p_amount<>round(p_amount,2) or p_currency not in ('HTG','USD') then raise exception 'INVALID_AMOUNT'; end if;
+  insert into payment_requests(merchant_id,business_id,amount,currency,note,external_ref) values((select owner_id from businesses where id=p_business),p_business,p_amount,p_currency,p_note,p_ext) returning * into r;
+  insert into api_logs(business_id,key_id,route,status) values(p_business,p_key,'POST /payments',201);
+  return jsonb_build_object('code',r.code,'amount',r.amount,'currency',r.currency,'status',r.status,'external_ref',r.external_ref,'expires_at',r.expires_at);
+end $$;
+create or replace function api_get_payment(p_business uuid,p_key uuid,p_code text) returns jsonb language plpgsql security definer set search_path=public as $$
+declare r payment_requests;
+begin
+  select * into r from payment_requests where code=upper(p_code) and business_id=p_business;
+  insert into api_logs(business_id,key_id,route,status) values(p_business,p_key,'GET /payments',case when found then 200 else 404 end);
+  if not found then raise exception 'NOT_FOUND'; end if;
+  return jsonb_build_object('code',r.code,'amount',r.amount,'currency',r.currency,'status',r.status,'external_ref',r.external_ref);
+end $$;
+-- KATKOB 007 — notifications, support, administration, rapprochement
+create table if not exists notifications(
+  id uuid primary key default gen_random_uuid(), user_id uuid not null references profiles(id) on delete cascade,
+  type text not null, title text not null, body text, data jsonb default '{}', read boolean not null default false, created_at timestamptz not null default now()
+);
+create index if not exists ix_notif_user on notifications(user_id,created_at desc);
+create table if not exists announcements(id uuid primary key default gen_random_uuid(), title text not null, body text, active boolean default true, created_at timestamptz default now());
+
+create or replace function notify(p_uid uuid,p_type text,p_title text,p_body text) returns void language sql security definer set search_path=public as
+$$ insert into notifications(user_id,type,title,body) values(p_uid,p_type,p_title,p_body) $$;
+create or replace function mark_notifications_read() returns void language sql security definer set search_path=public as
+$$ update notifications set read=true where user_id=auth.uid() and not read $$;
+
+create table if not exists support_tickets(
+  id uuid primary key default gen_random_uuid(), user_id uuid not null references profiles(id) on delete cascade, subject text not null, category text not null default 'general',
+  priority text not null default 'normale' check (priority in ('basse','normale','haute','urgente')),
+  status text not null default 'ouvert' check (status in ('ouvert','en_cours','en_attente_client','resolu','escalade')), created_at timestamptz not null default now(), updated_at timestamptz not null default now()
+);
+create table if not exists support_messages(
+  id uuid primary key default gen_random_uuid(), ticket_id uuid not null references support_tickets(id) on delete cascade, sender_id uuid not null references profiles(id),
+  body text, attachment_path text, is_staff boolean not null default false, created_at timestamptz not null default now()
+);
+create or replace function create_ticket(p_subject text,p_category text,p_body text) returns uuid language plpgsql security definer set search_path=public as $$
+declare t uuid;
+begin
+  if auth.uid() is null then raise exception 'AUTH_REQUIRED'; end if;
+  insert into support_tickets(user_id,subject,category) values(auth.uid(),p_subject,coalesce(p_category,'general')) returning id into t;
+  insert into support_messages(ticket_id,sender_id,body) values(t,auth.uid(),p_body);
+  return t;
+end $$;
+create or replace function add_ticket_message(p_ticket uuid,p_body text,p_attachment text default null) returns void language plpgsql security definer set search_path=public as $$
+declare t support_tickets; st boolean:=is_staff();
+begin
+  select * into t from support_tickets where id=p_ticket;
+  if not found or (t.user_id<>auth.uid() and not st) then raise exception 'FORBIDDEN'; end if;
+  insert into support_messages(ticket_id,sender_id,body,attachment_path,is_staff) values(p_ticket,auth.uid(),p_body,p_attachment,st);
+  update support_tickets set updated_at=now(), status=case when st then 'en_attente_client' else 'ouvert' end where id=p_ticket;
+  if st then perform notify(t.user_id,'support','Réponse du support',t.subject); end if;
+end $$;
+create or replace function admin_set_ticket(p_ticket uuid,p_status text,p_priority text) returns void language plpgsql security definer set search_path=public as $$
+begin
+  if not is_staff() then raise exception 'FORBIDDEN'; end if;
+  update support_tickets set status=coalesce(p_status,status), priority=coalesce(p_priority,priority), updated_at=now() where id=p_ticket;
+end $$;
+
+create table if not exists reconciliations(
+  id uuid primary key default gen_random_uuid(), run_by uuid, ok boolean not null, issues jsonb not null default '[]', created_at timestamptz default now()
+);
+
+create or replace function ledger_integrity_check() returns jsonb language plpgsql stable security definer set search_path=public as $$
+declare issues jsonb:='[]'; r record;
+begin
+  for r in select transaction_id, sum(case direction when 'debit' then amount else -amount end) d from ledger_entries group by 1 having sum(case direction when 'debit' then amount else -amount end)<>0 loop
+    issues := issues || jsonb_build_object('issue','TX_UNBALANCED','tx',r.transaction_id,'diff',r.d);
+  end loop;
+  for r in select a.id, a.balance, coalesce(sum(case e.direction when 'credit' then e.amount else -e.amount end),0) s from ledger_accounts a left join ledger_entries e on e.account_id=a.id group by a.id having a.balance<>coalesce(sum(case e.direction when 'credit' then e.amount else -e.amount end),0) loop
+    issues := issues || jsonb_build_object('issue','BALANCE_MISMATCH','account',r.id,'balance',r.balance,'entries',r.s);
+  end loop;
+  for r in select id from ledger_accounts where kind in ('user','business') and reserved<0 loop
+    issues := issues || jsonb_build_object('issue','NEGATIVE_RESERVED','account',r.id);
+  end loop;
+  for r in select reference from deposit_requests where status in ('initiee','en_attente','en_traitement') and created_at<now()-interval '1 hour' loop
+    issues := issues || jsonb_build_object('issue','DEPOSIT_STALE','reference',r.reference);
+  end loop;
+  for r in select reference from withdrawal_requests where status in ('en_attente','en_traitement') and created_at<now()-interval '1 hour' loop
+    issues := issues || jsonb_build_object('issue','WITHDRAWAL_STALE','reference',r.reference);
+  end loop;
+  return issues;
+end $$;
+
+create or replace function admin_run_reconciliation() returns jsonb language plpgsql security definer set search_path=public as $$
+declare i jsonb;
+begin
+  if not is_admin() then raise exception 'FORBIDDEN'; end if;
+  i := ledger_integrity_check();
+  insert into reconciliations(run_by,ok,issues) values(auth.uid(),jsonb_array_length(i)=0,i);
+  perform audit('reconciliation','system',null,null,jsonb_build_object('issues',jsonb_array_length(i)));
+  return i;
+end $$;
+
+create or replace function admin_dashboard() returns jsonb language plpgsql stable security definer set search_path=public as $$
+begin
+  if not is_admin() then raise exception 'FORBIDDEN'; end if;
+  return jsonb_build_object(
+    'users',(select count(*) from profiles),
+    'users_30d',(select count(*) from profiles where created_at>now()-interval '30 days'),
+    'active_30d',(select count(distinct initiator_id) from ledger_transactions where created_at>now()-interval '30 days'),
+    'kyc_pending',(select count(*) from user_kyc where status='en_cours'),
+    'restricted',(select count(*) from profiles where status<>'active'),
+    'businesses',(select count(*) from businesses),
+    'businesses_pending',(select count(*) from businesses where status='en_verification'),
+    'cards',(select count(*) from cards),
+    'tickets_open',(select count(*) from support_tickets where status in ('ouvert','en_cours','escalade')),
+    'pending_deposits',(select count(*) from deposit_requests where status in ('initiee','en_attente','en_traitement')),
+    'pending_withdrawals',(select count(*) from withdrawal_requests where status in ('en_attente','en_traitement')),
+    'volume_30d',(select coalesce(jsonb_object_agg(currency,v),'{}') from (select currency,sum(amount) v from ledger_transactions where created_at>now()-interval '30 days' and type in ('transfer','deposit','withdrawal','merchant_payment') group by 1) q),
+    'fees_30d',(select coalesce(jsonb_object_agg(currency,v),'{}') from (select currency,sum(fee) v from ledger_transactions where created_at>now()-interval '30 days' group by 1) q),
+    'commissions_30d',(select coalesce(jsonb_object_agg(currency,v),'{}') from (select currency,sum(amount) v from referral_commissions where created_at>now()-interval '30 days' and status<>'annulee' group by 1) q),
+    'cashback_30d',(select coalesce(jsonb_object_agg(currency,v),'{}') from (select currency,sum(amount) v from cashback_transactions where created_at>now()-interval '30 days' and status='creditee' group by 1) q)
+  );
+end $$;
+
+create or replace function admin_users(p_search text,p_limit int default 30) returns setof profiles language plpgsql stable security definer set search_path=public as $$
+begin
+  if not is_admin() then raise exception 'FORBIDDEN'; end if;
+  return query select * from profiles where p_search is null or p_search='' or lower(email) like '%'||lower(p_search)||'%' or phone like '%'||p_search||'%' or lower(full_name) like '%'||lower(p_search)||'%' order by created_at desc limit least(p_limit,100);
+end $$;
+create or replace function admin_set_user_status(p_user uuid,p_status text,p_reason text) returns void language plpgsql security definer set search_path=public as $$
+begin
+  if not is_admin() then raise exception 'FORBIDDEN'; end if;
+  if coalesce(trim(p_reason),'')='' then raise exception 'REASON_REQUIRED'; end if;
+  update profiles set status=p_status, updated_at=now() where id=p_user;
+  perform notify(p_user,'account','Statut du compte','Votre compte est maintenant: '||p_status);
+  perform audit('user_status','profiles',p_user::text,p_reason,jsonb_build_object('status',p_status));
+end $$;
+create or replace function admin_set_fee(p_type text,p_currency text,p_percent numeric,p_fixed numeric,p_min numeric,p_max numeric,p_reason text) returns void language plpgsql security definer set search_path=public as $$
+declare v int;
+begin
+  if not is_admin() then raise exception 'FORBIDDEN'; end if;
+  if coalesce(trim(p_reason),'')='' then raise exception 'REASON_REQUIRED'; end if;
+  select coalesce(max(version),0)+1 into v from fee_schedules where tx_type=p_type and currency is not distinct from p_currency;
+  update fee_schedules set active=false where tx_type=p_type and currency is not distinct from p_currency and active;
+  insert into fee_schedules(tx_type,currency,percent,fixed,min_fee,max_fee,version,created_by,reason) values(p_type,p_currency,p_percent,p_fixed,p_min,p_max,v,auth.uid(),p_reason);
+  perform audit('fee_change','fee_schedules',p_type||':'||coalesce(p_currency,'*'),p_reason,jsonb_build_object('percent',p_percent,'fixed',p_fixed,'version',v));
+end $$;
+create or replace function admin_set_module_state(p_module text,p_state text) returns void language plpgsql security definer set search_path=public as $$
+begin
+  if not is_admin() then raise exception 'FORBIDDEN'; end if;
+  if p_state not in ('operationnel','configuration_requise','indisponible') then raise exception 'INVALID_STATE'; end if;
+  update application_settings set value=jsonb_set(value,array[p_module],to_jsonb(p_state)), updated_at=now() where key='modules_state';
+  perform audit('module_state','application_settings',p_module,null,jsonb_build_object('state',p_state));
+end $$;
+create or replace function admin_pending_ops() returns jsonb language plpgsql stable security definer set search_path=public as $$
+begin
+  if not is_admin() then raise exception 'FORBIDDEN'; end if;
+  return jsonb_build_object(
+   'deposits',(select coalesce(jsonb_agg(to_jsonb(d)),'[]') from (select reference,provider,amount,currency,status,created_at from deposit_requests where status in ('initiee','en_attente','en_traitement') order by created_at limit 50) d),
+   'withdrawals',(select coalesce(jsonb_agg(to_jsonb(w)),'[]') from (select reference,provider,amount,currency,status,created_at from withdrawal_requests where status in ('en_attente','en_traitement') order by created_at limit 50) w),
+   'orders',(select coalesce(jsonb_agg(to_jsonb(o)),'[]') from (select reference,kind,provider,amount,currency,status,created_at from service_orders where status in ('en_attente','en_traitement') order by created_at limit 50) o));
+end $$;
+-- KATKOB 008 — RLS, stockage privé, temps réel, privilèges
+-- 1) Activer RLS partout + lecture admin
+do $$ declare r record; begin
+  for r in select tablename from pg_tables where schemaname='public' loop
+    execute format('alter table public.%I enable row level security', r.tablename);
+    execute format('drop policy if exists admin_select on public.%I', r.tablename);
+    execute format('create policy admin_select on public.%I for select to authenticated using (is_admin())', r.tablename);
+  end loop;
+end $$;
+
+-- 2) Politiques utilisateur (lecture seule; toute écriture financière passe par fonctions serveur)
+create or replace function _pol(p_table text,p_name text,p_using text) returns void language plpgsql as $$
+begin
+  execute format('drop policy if exists %I on public.%I', p_name, p_table);
+  execute format('create policy %I on public.%I for select to authenticated using (%s)', p_name, p_table, p_using);
+end $$;
+
+select _pol('profiles','own_select','id=auth.uid()');
+select _pol('user_roles','own_select','user_id=auth.uid()');
+select _pol('wallets','own_select','user_id=auth.uid()');
+select _pol('ledger_accounts','own_select','owner_id=auth.uid() or (business_id is not null and is_business_member(business_id))');
+select _pol('ledger_entries','own_select','account_id in (select id from ledger_accounts)');
+select _pol('ledger_transactions','own_select','exists(select 1 from ledger_entries e where e.transaction_id=ledger_transactions.id)');
+select _pol('deposit_requests','own_select','user_id=auth.uid()');
+select _pol('withdrawal_requests','own_select','user_id=auth.uid()');
+select _pol('mobile_money_accounts','own_select','user_id=auth.uid()');
+select _pol('payment_requests','own_select','merchant_id=auth.uid() or paid_by=auth.uid() or (business_id is not null and is_business_member(business_id))');
+select _pol('split_payments','own_select','organizer_id=auth.uid() or exists(select 1 from split_participants p where p.split_id=split_payments.id and p.user_id=auth.uid())');
+select _pol('split_participants','own_select','user_id=auth.uid() or exists(select 1 from split_payments s where s.id=split_participants.split_id and s.organizer_id=auth.uid())');
+select _pol('service_orders','own_select','user_id=auth.uid()');
+select _pol('cards','own_select','user_id=auth.uid() or (business_id is not null and has_business_perm(business_id,''cards''))');
+select _pol('card_limits','own_select','card_id in (select id from cards)');
+select _pol('card_transactions','own_select','user_id=auth.uid()');
+select _pol('card_authorizations','own_select','card_id in (select id from cards)');
+select _pol('card_events','own_select','card_id in (select id from cards)');
+select _pol('card_disputes','own_select','user_id=auth.uid()');
+select _pol('user_subscriptions','own_select','user_id=auth.uid()');
+select _pol('subscription_alerts','own_select','user_id=auth.uid()');
+select _pol('merchant_authorizations','own_select','user_id=auth.uid()');
+select _pol('recurring_payment_events','own_select','user_id=auth.uid()');
+select _pol('referral_relationships','own_select','referrer_id=auth.uid() or referee_id=auth.uid()');
+select _pol('referral_commissions','own_select','beneficiary_id=auth.uid()');
+select _pol('referral_codes','own_select','user_id=auth.uid()');
+select _pol('referral_monthly_statistics','own_select','user_id=auth.uid()');
+select _pol('ambassador_applications','own_select','user_id=auth.uid()');
+select _pol('ambassador_status_history','own_select','user_id=auth.uid()');
+select _pol('cashback_transactions','own_select','user_id=auth.uid()');
+select _pol('loyalty_accounts','own_select','user_id=auth.uid()');
+select _pol('loyalty_entries','own_select','user_id=auth.uid()');
+select _pol('user_rewards','own_select','user_id=auth.uid()');
+select _pol('user_missions','own_select','user_id=auth.uid()');
+select _pol('savings_goals','own_select','user_id=auth.uid()');
+select _pol('savings_entries','own_select','user_id=auth.uid()');
+select _pol('budgets','own_select','user_id=auth.uid()');
+select _pol('notifications','own_select','user_id=auth.uid()');
+select _pol('support_tickets','own_select','user_id=auth.uid() or is_staff()');
+select _pol('support_messages','own_select','exists(select 1 from support_tickets t where t.id=support_messages.ticket_id and (t.user_id=auth.uid() or is_staff()))');
+select _pol('user_kyc','own_select','user_id=auth.uid()');
+select _pol('kyc_documents','own_select','user_id=auth.uid()');
+select _pol('kyc_reviews','own_select','kyc_id in (select id from user_kyc)');
+select _pol('user_devices','own_select','user_id=auth.uid()');
+select _pol('security_events','own_select','user_id=auth.uid()');
+-- entreprises
+select _pol('businesses','member_select','is_business_member(id)');
+select _pol('business_members','member_select','is_business_member(business_id)');
+select _pol('business_cards','member_select','is_business_member(business_id)');
+select _pol('business_invoices','member_select','is_business_member(business_id)');
+select _pol('bulk_payment_batches','member_select','is_business_member(business_id)');
+select _pol('bulk_payment_items','member_select','exists(select 1 from bulk_payment_batches b where b.id=bulk_payment_items.batch_id and is_business_member(b.business_id))');
+select _pol('api_keys_metadata','member_select','has_business_perm(business_id,''manage_keys'')');
+select _pol('api_logs','member_select','has_business_perm(business_id,''manage_keys'')');
+-- catalogues et configuration lisibles par tout utilisateur connecté
+select _pol('application_settings','read_all','true');
+select _pol('fee_schedules','read_all','active');
+select _pol('tx_limits','read_all','true');
+select _pol('cashback_campaigns','read_all','active');
+select _pol('reward_catalog','read_all','active');
+select _pol('gamification_missions','read_all','active');
+select _pol('digital_products','read_all','available');
+select _pol('card_issuers','read_all','true');
+select _pol('business_roles','read_all','true');
+select _pol('business_permissions','read_all','true');
+select _pol('announcements','read_all','active');
+select _pol('payment_providers','read_all','true');
+drop function _pol(text,text,text);
+
+-- Mise à jour du profil: colonnes limitées
+drop policy if exists own_update on profiles;
+create policy own_update on profiles for update to authenticated using (id=auth.uid()) with check (id=auth.uid());
+
+-- 3) Privilèges de table
+revoke all on all tables in schema public from anon;
+revoke insert, update, delete, truncate on all tables in schema public from authenticated;
+grant select on all tables in schema public to authenticated;
+grant update(full_name,username,phone,address,birth_date,avatar_url,primary_currency,locale,country) on profiles to authenticated;
+revoke select on all sequences in schema public from anon;
+
+-- 4) Privilèges de fonctions: tout est interdit, puis liste blanche des RPC client
+do $$ declare f record; begin
+  for f in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.prokind='f' loop
+    execute format('revoke all on function %s from public, anon, authenticated', f.sig);
+    execute format('grant execute on function %s to service_role', f.sig);
+  end loop;
+end $$;
+
+do $$ declare f record; names text[] := array[
+ 'is_admin','is_staff','is_business_member','has_business_perm','quote_fee','resolve_recipient','attach_referral','submit_kyc','register_device','log_security_event',
+ 'transfer_funds','request_deposit','request_withdrawal','create_payment_request','lookup_payment_request','pay_payment_request','cancel_payment_request',
+ 'create_split','pay_split_share','cancel_split','create_service_order','set_budget','spending_stats',
+ 'referral_dashboard','claim_referral_earnings','apply_ambassador','claim_mission','redeem_reward','leaderboard',
+ 'create_savings_goal','deposit_to_goal','withdraw_from_goal','open_card_dispute','detect_recurring','update_subscription_alerts','request_merchant_cancellation',
+ 'create_business','invite_business_member','business_fund','business_withdraw','create_business_payment_request','create_bulk_batch','approve_bulk_batch','process_bulk_batch',
+ 'create_business_api_key','revoke_business_api_key','mark_notifications_read','create_ticket','add_ticket_message','admin_set_ticket',
+ 'admin_review_kyc','admin_review_business','admin_review_ambassador','admin_refund','admin_run_reconciliation','admin_dashboard','admin_users','admin_set_user_status','admin_set_fee','admin_set_module_state','admin_pending_ops'];
+begin
+  for f in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname = any(names) loop
+    execute format('grant execute on function %s to authenticated', f.sig);
+  end loop;
+end $$;
+-- la vue historique ne doit pas être lisible sans session
+revoke all on v_my_transactions from anon;
+grant select on v_my_transactions, wallet_balances to authenticated;
+
+-- 5) Stockage privé
+insert into storage.buckets(id,name,public) values('kyc','kyc',false),('support','support',false),('avatars','avatars',true) on conflict (id) do nothing;
+drop policy if exists kyc_insert_own on storage.objects;
+create policy kyc_insert_own on storage.objects for insert to authenticated with check (bucket_id='kyc' and (storage.foldername(name))[1]=auth.uid()::text);
+drop policy if exists kyc_select_own on storage.objects;
+create policy kyc_select_own on storage.objects for select to authenticated using (bucket_id='kyc' and ((storage.foldername(name))[1]=auth.uid()::text or is_admin()));
+drop policy if exists support_insert_own on storage.objects;
+create policy support_insert_own on storage.objects for insert to authenticated with check (bucket_id='support' and (storage.foldername(name))[1]=auth.uid()::text);
+drop policy if exists support_select_own on storage.objects;
+create policy support_select_own on storage.objects for select to authenticated using (bucket_id='support' and ((storage.foldername(name))[1]=auth.uid()::text or is_staff()));
+drop policy if exists avatars_write_own on storage.objects;
+create policy avatars_write_own on storage.objects for insert to authenticated with check (bucket_id='avatars' and (storage.foldername(name))[1]=auth.uid()::text);
+drop policy if exists avatars_update_own on storage.objects;
+create policy avatars_update_own on storage.objects for update to authenticated using (bucket_id='avatars' and (storage.foldername(name))[1]=auth.uid()::text);
+drop policy if exists avatars_read on storage.objects;
+create policy avatars_read on storage.objects for select using (bucket_id='avatars');
+
+-- 6) Temps réel
+do $$ begin
+  begin alter publication supabase_realtime add table public.notifications; exception when others then null; end;
+  begin alter publication supabase_realtime add table public.ledger_accounts; exception when others then null; end;
+  begin alter publication supabase_realtime add table public.deposit_requests; exception when others then null; end;
+end $$;
+
+-- 7) Trigger de création de compte
+drop trigger if exists on_auth_user_created on auth.users;
+create or replace function handle_new_user() returns trigger language plpgsql security definer set search_path=public as $$
+declare v_code text; v_ref uuid; c text;
+begin
+  insert into profiles(id,email,full_name,phone,referral_code,locale)
+  values(new.id,new.email,coalesce(new.raw_user_meta_data->>'full_name',''),nullif(trim(new.raw_user_meta_data->>'phone'),''),gen_referral_code(),
+         case when new.raw_user_meta_data->>'locale' in ('fr','ht','en') then new.raw_user_meta_data->>'locale' else 'fr' end);
+  insert into user_roles(user_id,role) values(new.id,'user');
+  foreach c in array array['HTG','USD'] loop perform create_wallet(new.id,c); end loop;
+  insert into loyalty_accounts(user_id) values(new.id) on conflict do nothing;
+  v_code := upper(nullif(trim(new.raw_user_meta_data->>'referral_code'),''));
+  if v_code is not null then
+    select id into v_ref from profiles where referral_code=v_code and id<>new.id;
+    if v_ref is not null then
+      update profiles set referred_by=v_ref where id=new.id;
+      insert into referral_relationships(referrer_id,referee_id) values(v_ref,new.id) on conflict do nothing;
+    end if;
+  end if;
+  perform notify(new.id,'account','Bienvenue sur KATKOB','Plus qu''un wallet. Complétez votre vérification d''identité pour débloquer plus de fonctions.');
+  return new;
+end $$;
+revoke all on function handle_new_user() from public, anon, authenticated;
+create trigger on_auth_user_created after insert on auth.users for each row execute function handle_new_user();
+-- KATKOB 009 — configuration initiale (tarifs, plafonds, missions). TOUT est modifiable par l'admin et à valider avec vos partenaires.
+insert into fee_schedules(tx_type,currency,percent,fixed,min_fee,max_fee,reason)
+select * from (values
+ ('transfer',null,0.5,0,0,null,'Frais de référence lancement (à valider)'),
+ ('deposit',null,0,0,0,null,'Dépôt gratuit au lancement (à valider)'),
+ ('withdrawal',null,1.5,0,0,null,'À valider'),
+ ('merchant_payment',null,1.5,0,0,null,'À valider'),
+ ('bulk_payment',null,0.5,0,0,null,'À valider'),
+ ('service_airtime',null,0,0,0,null,'À valider'),
+ ('service_bill',null,0,0,0,null,'À valider'),
+ ('service_digital',null,0,0,0,null,'À valider'),
+ ('service_card_load',null,1.0,0,0,null,'À valider')
+) v(a,b,c,d,e,f,g)
+where not exists(select 1 from fee_schedules);
+
+insert into tx_limits(kyc_level,tx_type,currency,per_tx,per_day)
+select l,t,c,
+  case c when 'HTG' then (array[25000,100000,500000,2000000])[l+1] else (array[200,800,4000,15000])[l+1] end,
+  case c when 'HTG' then (array[50000,250000,1000000,5000000])[l+1] else (array[400,2000,8000,40000])[l+1] end
+from generate_series(0,3) l, unnest(array['transfer','deposit','withdrawal']) t, unnest(array['HTG','USD']) c
+on conflict do nothing;
+
+insert into gamification_missions(code,title,description,kind,trigger_type,target_count,reward_points) values
+ ('daily_first_tx','Première opération du jour','Effectuez une opération financière confirmée','daily','any',1,10),
+ ('daily_transfer','Envoyer de l''argent','Faites un transfert KATKOB','daily','transfer',1,15),
+ ('monthly_5_tx','5 opérations ce mois-ci','Réalisez 5 opérations confirmées','monthly','any',5,60),
+ ('monthly_merchant','Payer un marchand','Réglez un marchand KATKOB','monthly','merchant_payment',1,40)
+on conflict (code) do nothing;
+
+insert into reward_catalog(name,description,cost_points,kind,value_amount,currency) select * from (values
+ ('Bonus 100 HTG','Crédité dans votre portefeuille HTG',500,'cash',100,'HTG'),
+ ('Bonus 1 USD','Crédité dans votre portefeuille USD',500,'cash',1,'USD')) v(a,b,c,d,e,f)
+where not exists(select 1 from reward_catalog);
+
+-- Comptes système initiaux
+select sys_account(k,c) from unnest(array['fees','commissions','provider_settlement','pending','cashback_pool','refunds','reserve']) k, unnest(array['HTG','USD']) c;
+
+-- Contrôle final d'intégrité (doit retourner [])
+select ledger_integrity_check();

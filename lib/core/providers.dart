@@ -1,0 +1,69 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'api.dart';
+import 'i18n.dart';
+import 'theme.dart';
+
+final prefsProvider = Provider<SharedPreferences>((_) => throw UnimplementedError());
+
+class StyleNotifier extends StateNotifier<KStyle> {
+  final SharedPreferences p;
+  StyleNotifier(this.p) : super(KStyle.values.firstWhere((x) => x.name == p.getString('style'), orElse: () => KStyle.or));
+  void set(KStyle v) { state = v; p.setString('style', v.name); }
+}
+final styleProvider = StateNotifierProvider<StyleNotifier, KStyle>((ref) => StyleNotifier(ref.read(prefsProvider)));
+final paletteProvider = Provider<KPalette>((ref) => palettes[ref.watch(styleProvider)]!);
+
+class LangNotifier extends StateNotifier<String> {
+  final SharedPreferences p;
+  LangNotifier(this.p) : super(p.getString('lang') ?? 'fr') { L.lang = state; }
+  void set(String v) { L.lang = v; state = v; p.setString('lang', v); }
+}
+final langProvider = StateNotifierProvider<LangNotifier, String>((ref) => LangNotifier(ref.read(prefsProvider)));
+
+final tabProvider = StateProvider<int>((_) => 0);
+final currencyProvider = StateProvider<String>((_) => 'HTG');
+
+String? get uid => sb.auth.currentUser?.id;
+
+final profileP = FutureProvider.autoDispose<M>((ref) async => await sb.from('profiles').select().eq('id', uid!).single());
+final rolesP = FutureProvider.autoDispose<List<String>>((ref) async {
+  final r = await sb.from('user_roles').select('role').eq('user_id', uid!);
+  return r.map((e) => '${e['role']}').toList();
+});
+final balancesP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('wallet_balances').select().order('currency'));
+final txP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('v_my_transactions').select().order('created_at', ascending: false).limit(200));
+final notifsP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('notifications').select().order('created_at', ascending: false).limit(100));
+final cardsP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('cards').select().eq('user_id', uid!).order('created_at', ascending: false));
+final cardTxP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('card_transactions').select().order('occurred_at', ascending: false).limit(50));
+final goalsP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('savings_goals').select().order('created_at', ascending: false));
+final subsP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('user_subscriptions').select().order('next_due'));
+final subAlertsP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('subscription_alerts').select().order('created_at', ascending: false).limit(30));
+final settingsP = FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+  final r = await sb.from('application_settings').select();
+  return {for (final e in r) '${e['key']}': e['value']};
+});
+final campaignsP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('cashback_campaigns').select().eq('active', true));
+final cashbackP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('cashback_transactions').select().order('created_at', ascending: false).limit(50));
+final loyaltyP = FutureProvider.autoDispose<M?>((ref) async => await sb.from('loyalty_accounts').select().eq('user_id', uid!).maybeSingle());
+final missionsP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('gamification_missions').select().eq('active', true));
+final userMissionsP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('user_missions').select());
+final rewardsP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('reward_catalog').select().eq('active', true).order('cost_points'));
+final boardP = FutureProvider.autoDispose<List<dynamic>>((ref) async => (await rpc('leaderboard')) as List);
+final refDashP = FutureProvider.autoDispose<M>((ref) async => Map<String, dynamic>.from(await rpc('referral_dashboard') as Map));
+final commissionsP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('referral_commissions').select().order('created_at', ascending: false).limit(50));
+final businessesP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('businesses').select().order('created_at'));
+final ticketsP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('support_tickets').select().order('updated_at', ascending: false));
+final kycP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('user_kyc').select().order('submitted_at', ascending: false));
+final depositsP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('deposit_requests').select().order('created_at', ascending: false).limit(20));
+final withdrawalsP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('withdrawal_requests').select().order('created_at', ascending: false).limit(20));
+final payReqP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('payment_requests').select().order('created_at', ascending: false).limit(30));
+final splitsP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('split_payments').select('*, split_participants(*)').order('created_at', ascending: false));
+final budgetP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('budgets').select());
+final productsP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('digital_products').select().eq('available', true));
+
+String moduleState(Map<String, dynamic>? settings, String key) {
+  final m = settings?['modules_state'];
+  if (m is Map) return '${m[key] ?? 'configuration_requise'}';
+  return 'configuration_requise';
+}

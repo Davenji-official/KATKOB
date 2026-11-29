@@ -1,1 +1,210 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../core/api.dart';
+import '../../core/i18n.dart';
+import '../../core/providers.dart';
+import '../../shared/ui.dart';
 
+// ---------- Historique (design 1: mois en pastilles) ----------
+class OperationsScreen extends ConsumerStatefulWidget {
+  const OperationsScreen({super.key});
+  @override
+  ConsumerState<OperationsScreen> createState() => _OpsState();
+}
+class _OpsState extends ConsumerState<OperationsScreen> {
+  String month = 'Tout';
+  String type = 'Tous';
+  static const mois = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
+  @override
+  Widget build(BuildContext context) {
+    final p = ref.watch(paletteProvider);
+    return KPage(
+      title: L.t('history'),
+      body: asyncBody(ref.watch(txP), (rows) {
+        final list = rows.where((t) {
+          final d = DateTime.tryParse('${t['created_at']}')?.toLocal();
+          final okM = month == 'Tout' || (d != null && mois[d.month - 1] == month);
+          final okT = type == 'Tous' || (type == 'Entrées' && t['direction'] == 'credit') || (type == 'Sorties' && t['direction'] == 'debit');
+          return okM && okT;
+        }).toList();
+        return Column(children: [
+          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Chips(['Tout', ...mois], month, (v) => setState(() => month = v))),
+          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Chips(const ['Tous', 'Entrées', 'Sorties'], type, (v) => setState(() => type = v))),
+          Expanded(child: list.isEmpty ? Center(child: Text(L.t('empty'), style: TextStyle(color: p.muted))) : ListView(padding: const EdgeInsets.symmetric(horizontal: 16), children: [for (final t in list) TxTile(t, onTap: () => context.push('/receipt', extra: t))])),
+        ]);
+      }),
+    );
+  }
+}
+
+// ---------- Reçu ----------
+class ReceiptScreen extends ConsumerWidget {
+  final Map<String, dynamic> tx;
+  const ReceiptScreen({super.key, required this.tx});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = ref.watch(paletteProvider);
+    final credit = tx['direction'] == 'credit';
+    Widget row(String a, String b) => Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(a, style: TextStyle(color: p.muted)), Flexible(child: Text(b, textAlign: TextAlign.end, style: TextStyle(color: p.text, fontWeight: FontWeight.w600)))]));
+    return KPage(title: 'Reçu', scroll: true, body: Column(children: [
+      KCard(child: Column(children: [
+        CircleAvatar(radius: 32, backgroundColor: p.surface2, child: Icon(txIcon(s(tx['type'])), color: p.primary, size: 30)),
+        const SizedBox(height: 12), Text(txLabel(s(tx['type'])), style: TextStyle(color: p.text, fontSize: 18, fontWeight: FontWeight.w700)),
+        Text('${credit ? '+' : '-'}${money(tx['net_amount'], s(tx['currency']))}', style: TextStyle(color: credit ? p.positive : p.negative, fontSize: 32, fontWeight: FontWeight.w800)),
+        const Divider(height: 28),
+        row('Statut', s(tx['status'])), row('Date', shortDate(tx['created_at'])), if (s(tx['other_name']).isNotEmpty) row(credit ? 'De' : 'À', s(tx['other_name'])),
+        row('Montant', money(tx['amount'], s(tx['currency']))), row(L.t('fees'), money(tx['fee'], s(tx['currency']))), if (s(tx['note']).isNotEmpty) row('Motif', s(tx['note'])),
+        row('Référence', s(tx['reference'])),
+      ])),
+      const SizedBox(height: 12), KButton('Copier la référence', secondary: true, icon: Icons.copy, onPressed: () => copy(context, s(tx['reference']))),
+    ]));
+  }
+}
+
+// ---------- Envoyer (clavier design 2) ----------
+class SendScreen extends ConsumerStatefulWidget {
+  final String? prefill;
+  const SendScreen({super.key, this.prefill});
+  @override
+  ConsumerState<SendScreen> createState() => _SendState();
+}
+class _SendState extends ConsumerState<SendScreen> {
+  final rec = TextEditingController(), note = TextEditingController();
+  String amount = '';
+  String cur = 'HTG';
+  String? name;
+  num fee = 0;
+  bool busy = false;
+  late final String idem = DateTime.now().microsecondsSinceEpoch.toString();
+  @override
+  void initState() {
+    super.initState();
+    cur = ref.read(currencyProvider);
+    if (widget.prefill != null) { rec.text = widget.prefill!; WidgetsBinding.instance.addPostFrameCallback((_) => resolve()); }
+  }
+  Future<void> resolve() async {
+    if (rec.text.trim().isEmpty) return;
+    await guard(context, () async {
+      final r = Map<String, dynamic>.from(await rpc('resolve_recipient', {'p_identifier': rec.text.trim()}) as Map);
+      setState(() => name = r['found'] == true ? s(r['name']) : null);
+      if (r['found'] != true && mounted) context.toast('Bénéficiaire introuvable');
+    });
+  }
+  Future<void> quote() async {
+    final a = num.tryParse(amount);
+    if (a == null || a <= 0) { setState(() => fee = 0); return; }
+    try { final f = await rpc('quote_fee', {'p_type': 'transfer', 'p_amount': a, 'p_currency': cur}); if (mounted) setState(() => fee = n(f)); } catch (_) {}
+  }
+  Future<void> send() async {
+    final a = num.tryParse(amount);
+    if (a == null || a <= 0) { context.toast('Entrez un montant'); return; }
+    if (name == null) { await resolve(); if (name == null) return; }
+    final ok = await confirmDialog(context, 'Confirmer le transfert', 'Envoyer ${money(a, cur)} à $name\nFrais: ${money(fee, cur)}\nTotal débité: ${money(a + fee, cur)}');
+    if (!ok || !mounted) return;
+    setState(() => busy = true);
+    final done = await guard(context, () async { await rpc('transfer_funds', {'p_recipient': rec.text.trim(), 'p_amount': a, 'p_currency': cur, 'p_note': note.text.trim().isEmpty ? null : note.text.trim(), 'p_idem': idem}); }, ok: L.t('success'));
+    if (mounted) { setState(() => busy = false); if (done) { refreshAll(ref); context.pop(); } }
+  }
+  @override
+  Widget build(BuildContext context) {
+    final p = ref.watch(paletteProvider);
+    return KPage(title: L.t('send'), scroll: true, body: Column(children: [
+      KField(rec, 'E-mail, téléphone ou identifiant', icon: Icons.person_search, onChanged: (_) => setState(() => name = null)),
+      Row(children: [
+        Expanded(child: name != null ? Row(children: [Icon(Icons.verified, color: p.positive, size: 18), const SizedBox(width: 6), Flexible(child: Text(name!, style: TextStyle(color: p.text, fontWeight: FontWeight.w700)))]) : const SizedBox()),
+        TextButton(onPressed: resolve, child: Text('Vérifier le bénéficiaire', style: TextStyle(color: p.primary))),
+      ]),
+      Chips(const ['HTG', 'USD'], cur, (v) { setState(() => cur = v); quote(); }),
+      const SizedBox(height: 14),
+      KCard(pad: const EdgeInsets.symmetric(vertical: 22), child: Center(child: Column(children: [
+        Text(amount.isEmpty ? '0' : amount, style: TextStyle(color: p.text, fontSize: 46, fontWeight: FontWeight.w800)),
+        Text('${L.t('fees')}: ${money(fee, cur)}', style: TextStyle(color: p.muted)),
+      ]))),
+      const SizedBox(height: 10),
+      Chips(const ['50', '100', '500', '1000', '5000'], '', (v) { setState(() => amount = v); quote(); }),
+      const SizedBox(height: 10),
+      Keypad(amount, (v) { setState(() => amount = v); quote(); }),
+      const SizedBox(height: 12), KField(note, L.t('note'), icon: Icons.edit_note),
+      KButton('${L.t('send')} ${amount.isEmpty ? '' : money(amount, cur)}', loading: busy, onPressed: send),
+    ]));
+  }
+}
+
+// ---------- Dépôt / Retrait Mobile Money ----------
+class MoneyMoveScreen extends ConsumerStatefulWidget {
+  final bool deposit;
+  const MoneyMoveScreen({super.key, required this.deposit});
+  @override
+  ConsumerState<MoneyMoveScreen> createState() => _MoveState();
+}
+class _MoveState extends ConsumerState<MoneyMoveScreen> {
+  String provider = 'moncash';
+  String cur = 'HTG';
+  final amount = TextEditingController(), phone = TextEditingController();
+  num fee = 0;
+  bool busy = false;
+  String? lastRef, info;
+  static const names = {'moncash': 'MonCash', 'natcash': 'NatCash', 'plopplop': 'Plop Plop'};
+  Future<void> quote() async {
+    final a = num.tryParse(amount.text);
+    if (a == null || a <= 0) return;
+    try { final f = await rpc('quote_fee', {'p_type': widget.deposit ? 'deposit' : 'withdrawal', 'p_amount': a, 'p_currency': cur}); if (mounted) setState(() => fee = n(f)); } catch (_) {}
+  }
+  Future<void> submit() async {
+    final a = num.tryParse(amount.text);
+    if (a == null || a <= 0) { context.toast('Montant invalide'); return; }
+    setState(() { busy = true; info = null; });
+    try {
+      final r = await callFn(widget.deposit ? 'request-deposit' : 'request-withdrawal', {'provider': provider, 'amount': a, 'currency': cur, 'phone': phone.text.trim()});
+      if (r['ok'] == true) {
+        lastRef = s(r['reference']);
+        info = widget.deposit ? 'Demande créée. Terminez le paiement chez le prestataire puis touchez « Vérifier ».' : s(r['message']).isEmpty ? 'Retrait confirmé.' : s(r['message']);
+        if (widget.deposit && s(r['payment_url']).isNotEmpty) await openUrl(s(r['payment_url']));
+        refreshAll(ref);
+      } else {
+        info = s(r['message']);
+      }
+    } catch (e) { info = errMsg(e); }
+    if (mounted) setState(() => busy = false);
+  }
+  Future<void> verify() async {
+    if (lastRef == null) return;
+    setState(() => busy = true);
+    try {
+      final r = await callFn('verify-provider-transaction', {'reference': lastRef});
+      info = r['status'] == 'confirmee' ? 'Dépôt confirmé et crédité.' : (s(r['message']).isEmpty ? 'Pas encore confirmé par le prestataire.' : s(r['message']));
+      refreshAll(ref);
+    } catch (e) { info = errMsg(e); }
+    if (mounted) setState(() => busy = false);
+  }
+  @override
+  Widget build(BuildContext context) {
+    final p = ref.watch(paletteProvider);
+    final st = ref.watch(settingsP).valueOrNull;
+    final dep = widget.deposit;
+    final hist = ref.watch(dep ? depositsP : withdrawalsP);
+    return KPage(title: dep ? L.t('deposit') : L.t('withdraw'), scroll: true, body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      StateBanner(moduleState(st, provider), names[provider]!),
+      Row(children: [for (final k in names.keys) Expanded(child: Padding(padding: const EdgeInsets.only(right: 8), child: KCard(color: provider == k ? p.primary : p.surface, pad: const EdgeInsets.symmetric(vertical: 14), onTap: () => setState(() { provider = k; if (k != 'moncash') cur = cur; }), child: Center(child: Text(names[k]!, style: TextStyle(fontWeight: FontWeight.w700, color: provider == k ? p.onPrimary : p.text))))))]),
+      const SizedBox(height: 14),
+      Chips(const ['HTG', 'USD'], cur, (v) { setState(() => cur = v); quote(); }),
+      const SizedBox(height: 12),
+      KField(amount, L.t('amount'), type: const TextInputType.numberWithOptions(decimal: true), icon: Icons.payments_outlined, onChanged: (_) => quote()),
+      KField(phone, dep ? 'Numéro ${names[provider]} (facultatif)' : 'Numéro ${names[provider]} du bénéficiaire', type: TextInputType.phone, icon: Icons.phone_outlined),
+      KCard(child: Column(children: [
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(L.t('fees'), style: TextStyle(color: p.muted)), Text(money(fee, cur), style: TextStyle(color: p.text, fontWeight: FontWeight.w700))]),
+        if (!dep) ...[const SizedBox(height: 6), Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Total réservé', style: TextStyle(color: p.muted)), Text(money((num.tryParse(amount.text) ?? 0) + fee, cur), style: TextStyle(color: p.text, fontWeight: FontWeight.w700))])],
+      ])),
+      const SizedBox(height: 14),
+      KButton(dep ? 'Créer le dépôt' : 'Demander le retrait', loading: busy, onPressed: submit),
+      if (dep && lastRef != null) ...[const SizedBox(height: 8), KButton('Vérifier le paiement', secondary: true, icon: Icons.sync, onPressed: busy ? null : verify)],
+      if (info != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(info!, style: TextStyle(color: p.text))),
+      Section('Mes demandes'),
+      asyncBody(hist, (rows) => rows.isEmpty ? Text(L.t('empty'), style: TextStyle(color: p.muted)) : Column(children: [
+        for (final r in rows) ListTile(contentPadding: EdgeInsets.zero, title: Text('${names[r['provider']] ?? r['provider']} · ${money(r['amount'], s(r['currency']))}', style: TextStyle(color: p.text)), subtitle: Text('${r['status']} · ${shortDate(r['created_at'])}', style: TextStyle(color: p.muted, fontSize: 12)),
+          trailing: dep && r['status'] != 'confirmee' && r['status'] != 'echouee' ? TextButton(onPressed: () { setState(() => lastRef = s(r['reference'])); verify(); }, child: const Text('Vérifier')) : null),
+      ])),
+    ]));
+  }
+}

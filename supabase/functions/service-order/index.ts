@@ -3,7 +3,7 @@
 // qu'après adaptation de l'appel ci-dessous au contrat réel de votre fournisseur.
 import { authUser, admin, json, preflight, configRequired, moduleState, env } from "../_shared/util.ts";
 
-const MODULE: Record<string, string> = { airtime: "airtime", bill: "bills", digital: "digital", card_load: "cards" };
+const MODULE: Record<string, string> = { airtime: "airtime", bill: "bills", digital: "digital" };
 
 Deno.serve(async (req) => {
   const pf = preflight(req); if (pf) return pf;

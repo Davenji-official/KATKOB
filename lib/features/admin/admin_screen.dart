@@ -20,11 +20,11 @@ class AdminScreen extends ConsumerWidget {
     final p = ref.watch(paletteProvider);
     final roles = ref.watch(rolesP).valueOrNull ?? [];
     final isAdmin = roles.contains('admin');
-    return DefaultTabController(length: 7, child: Scaffold(
+    return DefaultTabController(length: 8, child: Scaffold(
       backgroundColor: p.bg,
       appBar: AppBar(backgroundColor: p.bg, foregroundColor: p.text, elevation: 0, title: const Text('Administration', style: TextStyle(fontWeight: FontWeight.w700)),
-        bottom: TabBar(isScrollable: true, labelColor: p.primary, unselectedLabelColor: p.muted, indicatorColor: p.primary, tabs: const [Tab(text: 'Tableau'), Tab(text: 'Utilisateurs'), Tab(text: 'KYC'), Tab(text: 'Opérations'), Tab(text: 'Tarifs'), Tab(text: 'Prestataires'), Tab(text: 'Audit')])),
-      body: SafeArea(child: !isAdmin ? Center(child: Text('Accès administrateur requis.', style: TextStyle(color: p.muted))) : const TabBarView(children: [_Dash(), _Users(), _Kyc(), _Ops(), _Fees(), _Providers(), _Audit()])),
+        bottom: TabBar(isScrollable: true, labelColor: p.primary, unselectedLabelColor: p.muted, indicatorColor: p.primary, tabs: const [Tab(text: 'Tableau'), Tab(text: 'Utilisateurs'), Tab(text: 'KYC'), Tab(text: 'Opérations'), Tab(text: 'Tarifs'), Tab(text: 'Cartes & Taux'), Tab(text: 'Prestataires'), Tab(text: 'Audit')])),
+      body: SafeArea(child: !isAdmin ? Center(child: Text('Accès administrateur requis.', style: TextStyle(color: p.muted))) : const TabBarView(children: [_Dash(), _Users(), _Kyc(), _Ops(), _Fees(), _CardsAdmin(), _Providers(), _Audit()])),
     ));
   }
 }
@@ -187,5 +187,84 @@ class _Audit extends ConsumerWidget {
     return asyncBody(ref.watch(_auditP), (rows) => ListView(padding: const EdgeInsets.all(16), children: [
       for (final r in rows) ListTile(dense: true, contentPadding: EdgeInsets.zero, title: Text('${r['action']} · ${r['target_type'] ?? ''} ${r['target_id'] ?? ''}', style: TextStyle(color: p.text)), subtitle: Text('${r['reason'] ?? ''} · ${shortDate(r['created_at'])}', style: TextStyle(color: p.muted, fontSize: 12))),
     ]));
+  }
+}
+
+final _cardPricingP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('card_pricing').select().eq('active', true).order('kind').order('rank'));
+final _issuanceAllP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('card_issuance_requests').select().order('created_at', ascending: false).limit(30));
+
+class _CardsAdmin extends ConsumerWidget {
+  const _CardsAdmin();
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = ref.watch(paletteProvider);
+    final prog = (ref.watch(settingsP).valueOrNull?['card_program'] as Map?) ?? {};
+    Future<void> editPricing(Map<String, dynamic> r) async {
+      final cf = TextEditingController(text: '${r['creation_fee']}'), fu = TextEditingController(text: '${r['initial_funding']}'), ex = TextEditingController(text: '${r['extra_fee']}'), pc = TextEditingController(text: '${r['provider_cost']}'), rs = TextEditingController();
+      bool inc = r['funding_included'] == true;
+      await showDialog(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, set) => AlertDialog(
+        title: Text('Tarif ${r['kind']} · ${r['rank']} · ${r['brand'] ?? 'toutes marques'}'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: cf, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Frais de création (USD)')),
+          TextField(controller: fu, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Recharge initiale automatique (USD, 0 = aucune)')),
+          SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Recharge incluse dans le prix', style: TextStyle(fontSize: 13)), value: inc, onChanged: (v) => set(() => inc = v)),
+          TextField(controller: ex, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Frais supplémentaires (USD)')),
+          TextField(controller: pc, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Coût fournisseur (USD, pour la marge)')),
+          TextField(controller: rs, decoration: const InputDecoration(labelText: 'Justification (obligatoire)')),
+        ])),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')), FilledButton(onPressed: () async {
+          Navigator.pop(ctx);
+          await guard(context, () async { await rpc('admin_set_card_pricing', {'p_kind': r['kind'], 'p_rank': r['rank'], 'p_brand': r['brand'], 'p_creation_fee': num.parse(cf.text), 'p_initial_funding': num.parse(fu.text), 'p_funding_included': inc, 'p_extra_fee': num.parse(ex.text), 'p_provider_cost': num.parse(pc.text), 'p_reason': rs.text.trim()}); ref.invalidate(_cardPricingP); }, ok: 'Nouvelle version enregistrée');
+        }, child: const Text('Enregistrer'))],
+      )));
+    }
+    Future<void> setProg(String k, dynamic v) async {
+      final reason = await promptDialog(context, 'Justification');
+      if (reason == null || reason.isEmpty || !context.mounted) return;
+      await guard(context, () async { await rpc('admin_set_card_program', {'p_value': {...prog, k: v}, 'p_reason': reason}); ref.invalidate(settingsP); }, ok: 'Programme mis à jour');
+    }
+    Future<void> editFx(String ch, String dir, dynamic cur) async {
+      final v = await promptDialog(context, 'Taux $ch ($dir): HTG pour 1 USD', type: const TextInputType.numberWithOptions(decimal: true), hint: '${cur ?? ''}');
+      if (v == null || v.isEmpty || !context.mounted) return;
+      final reason = await promptDialog(context, 'Justification');
+      if (reason == null || reason.isEmpty || !context.mounted) return;
+      await guard(context, () async { await rpc('admin_set_fx_rate', {'p_channel': ch, 'p_direction': dir, 'p_rate': num.parse(v), 'p_reason': reason}); ref.invalidate(fxRatesP); }, ok: 'Taux enregistré');
+    }
+    final fx = ref.watch(fxRatesP).valueOrNull ?? [];
+    dynamic rateOf(String ch, String dir) { final m = fx.where((e) => e['channel'] == ch && e['direction'] == dir).toList(); return m.isEmpty ? null : m.first['rate']; }
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      const Section('Programme cartes'),
+      KCard(child: Column(children: [
+        SwitchListTile(contentPadding: EdgeInsets.zero, title: Text('Création de cartes activée', style: TextStyle(color: p.text)), value: prog['creation_enabled'] != false, onChanged: (v) => setProg('creation_enabled', v)),
+        SwitchListTile(contentPadding: EdgeInsets.zero, title: Text('Recharge initiale automatique', style: TextStyle(color: p.text)), value: prog['initial_funding_enabled'] != false, onChanged: (v) => setProg('initial_funding_enabled', v)),
+        ListTile(contentPadding: EdgeInsets.zero, title: Text('Cartes max par utilisateur: ${prog['max_cards_per_user'] ?? 5}', style: TextStyle(color: p.text)), trailing: const Icon(Icons.edit, size: 18), onTap: () async { final v = await promptDialog(context, 'Nombre maximal', type: TextInputType.number); if (v != null && v.isNotEmpty) setProg('max_cards_per_user', int.tryParse(v) ?? 5); }),
+      ])),
+      const Section('Tarifs de création'),
+      asyncBody(ref.watch(_cardPricingP), (rows) => Column(children: [
+        for (final r in rows) Padding(padding: const EdgeInsets.only(bottom: 8), child: KCard(onTap: () => editPricing(r), child: Row(children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${r['kind']} · ${r['rank']} · ${r['brand'] ?? 'toutes marques'} (v${r['version']})', style: TextStyle(color: p.text, fontWeight: FontWeight.w700)),
+            Text('Création ${money(r['creation_fee'], 'USD')} · Recharge ${money(r['initial_funding'], 'USD')}${r['funding_included'] == true ? ' (incluse)' : ''} · Extra ${money(r['extra_fee'], 'USD')} · Coût ${money(r['provider_cost'], 'USD')}', style: TextStyle(color: p.muted, fontSize: 12)),
+            Builder(builder: (_) {
+              final tot = r['funding_included'] == true ? n(r['creation_fee']) + n(r['extra_fee']) : n(r['creation_fee']) + n(r['extra_fee']) + n(r['initial_funding']);
+              final rev = r['funding_included'] == true ? tot - n(r['initial_funding']) : n(r['creation_fee']) + n(r['extra_fee']);
+              return Text('Client paie ${money(tot, 'USD')} · marge brute estimée ${money(rev - n(r['provider_cost']), 'USD')}', style: TextStyle(color: p.primary, fontSize: 12, fontWeight: FontWeight.w700));
+            }),
+          ])), const Icon(Icons.edit, size: 18),
+        ]))),
+      ])),
+      const Section('Taux de change HTG / USD par canal'),
+      Text('1 USD = X HTG. Dépôt: crédit = HTG payés ÷ taux. Retrait: débit = HTG versés ÷ taux.', style: TextStyle(color: p.muted, fontSize: 12)),
+      for (final ch in const ['moncash', 'natcash', 'plopplop']) Padding(padding: const EdgeInsets.only(top: 8), child: KCard(child: Row(children: [
+        Expanded(child: Text(ch, style: TextStyle(color: p.text, fontWeight: FontWeight.w700))),
+        TextButton(onPressed: () => editFx(ch, 'deposit', rateOf(ch, 'deposit')), child: Text('Dépôt: ${rateOf(ch, 'deposit') ?? 'non défini'}')),
+        TextButton(onPressed: () => editFx(ch, 'withdrawal', rateOf(ch, 'withdrawal')), child: Text('Retrait: ${rateOf(ch, 'withdrawal') ?? 'non défini'}')),
+      ]))),
+      const Section('Demandes de cartes'),
+      asyncBody(ref.watch(_issuanceAllP), (rows) => Column(children: [
+        for (final r in rows) ListTile(dense: true, contentPadding: EdgeInsets.zero, title: Text('${r['reference']} · ${r['brand']} · ${money(r['total_amount'], 'USD')}', style: TextStyle(color: p.text)), subtitle: Text('${r['status']} · ${shortDate(r['created_at'])}${s(r['error']).isEmpty ? '' : '\n${r['error']}'}', style: TextStyle(color: p.muted, fontSize: 12)),
+          trailing: r['status'] == 'financement_echoue' ? TextButton(onPressed: () async { final reason = await promptDialog(context, 'Libérer les fonds réservés: justification'); if (reason == null || reason.isEmpty || !context.mounted) return; await guard(context, () async { await rpc('admin_release_issuance_funding', {'p_ref': r['reference'], 'p_reason': reason}); ref.invalidate(_issuanceAllP); }, ok: 'Fonds libérés'); }, child: const Text('Libérer')) : null),
+      ])),
+    ]);
   }
 }

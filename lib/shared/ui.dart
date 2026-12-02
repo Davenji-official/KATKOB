@@ -15,7 +15,7 @@ Future<void> openUrl(String u) async => launchUrl(Uri.parse(u), mode: LaunchMode
 Future<void> copy(BuildContext c, String t) async { await Clipboard.setData(ClipboardData(text: t)); if (c.mounted) c.toast('Copié'); }
 
 void refreshAll(WidgetRef ref) {
-  for (final p in [balancesP, txP, notifsP, goalsP, loyaltyP, profileP, refDashP, commissionsP, depositsP, withdrawalsP, payReqP, splitsP, cashbackP, subsP, cardsP]) {
+  for (final p in [balancesP, txP, notifsP, goalsP, loyaltyP, profileP, refDashP, commissionsP, depositsP, withdrawalsP, payReqP, splitsP, cashbackP, subsP, cardsP, issuanceReqP, cardTransfersP]) {
     ref.invalidate(p);
   }
 }
@@ -198,6 +198,9 @@ IconData txIcon(String type) {
     case 'split_settlement':
     case 'split_refund': return Icons.call_split;
     case 'refund': return Icons.undo;
+    case 'card_load':
+    case 'card_unload':
+    case 'card_creation_fee': return Icons.credit_card;
     case 'business_fund':
     case 'business_withdraw':
     case 'bulk_payment': return Icons.business_center;
@@ -210,7 +213,7 @@ String txLabel(String type) {
     'transfer': 'Transfert', 'deposit': 'Dépôt', 'withdrawal': 'Retrait', 'merchant_payment': 'Paiement marchand', 'airtime': 'Recharge', 'bill': 'Facture',
     'digital': 'Produit numérique', 'card_load': 'Chargement carte', 'cashback': 'Cashback', 'reward': 'Récompense', 'referral_payout': 'Gains parrainage',
     'split_share': 'Part de partage', 'split_settlement': 'Partage reçu', 'split_refund': 'Remboursement partage', 'refund': 'Remboursement',
-    'business_fund': 'Approvisionnement entreprise', 'business_withdraw': 'Retrait entreprise', 'bulk_payment': 'Paiement groupé', 'cashback_reversal': 'Reprise cashback',
+    'business_fund': 'Approvisionnement entreprise', 'business_withdraw': 'Retrait entreprise', 'bulk_payment': 'Paiement groupé', 'cashback_reversal': 'Reprise cashback', 'card_creation_fee': 'Création de carte', 'card_unload': 'Retrait de carte vers portefeuille', 'card_spend': 'Dépense carte', 'fx_leg': 'Change',
   };
   return m[type] ?? type;
 }

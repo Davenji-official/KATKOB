@@ -4,7 +4,7 @@ import * as moncash from "../_shared/moncash.ts";
 Deno.serve(async (req) => {
   const pf = preflight(req); if (pf) return pf;
   const au = await authUser(req); if (!au) return json({ ok: false, message: "Non authentifié" }, 401);
-  const { provider, amount, currency, phone } = await req.json().catch(() => ({}));
+  const { provider, amount, currency, phone, source_currency } = await req.json().catch(() => ({}));
   const sb = admin();
   if (provider !== "moncash") return configRequired(provider === "natcash" ? "Retrait NatCash" : "Retrait Plop Plop", ["API et contrat du prestataire"]);
   const miss = [...moncash.MONCASH_REQUIRED].filter((k) => !env(k));
@@ -13,7 +13,7 @@ Deno.serve(async (req) => {
   if (currency !== "HTG") return json({ ok: false, state: "indisponible", message: "Retrait MonCash en HTG uniquement." });
 
   // Réserve les fonds (RPC avec JWT utilisateur)
-  const { data: w, error } = await au.client.rpc("request_withdrawal", { p_provider: provider, p_amount: amount, p_currency: currency, p_phone: phone });
+  const { data: w, error } = await au.client.rpc("request_withdrawal", { p_provider: provider, p_amount: amount, p_currency: currency, p_phone: phone, p_source_currency: source_currency ?? null });
   if (error) return json({ ok: false, message: error.message }, 400);
   try {
     const r = await moncash.transfer(Number(w.amount), String(phone), `KATKOB ${w.reference}`);

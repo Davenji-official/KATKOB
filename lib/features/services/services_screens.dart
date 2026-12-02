@@ -16,7 +16,6 @@ class ServicesScreen extends ConsumerWidget {
       (Icons.phone_android, L.t('airtime'), '/service/airtime', 'airtime'),
       (Icons.receipt_long, L.t('bills'), '/service/bill', 'bills'),
       (Icons.shopping_bag_outlined, 'Produits numériques', '/digital', 'digital'),
-      (Icons.add_card, 'Charger une carte', '/service/card_load', 'cards'),
       (Icons.autorenew, L.t('subscriptions'), '/subscriptions', 'wallet'),
       (Icons.call_split, L.t('split'), '/split', 'payments'),
     ];

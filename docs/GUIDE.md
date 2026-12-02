@@ -54,3 +54,16 @@ Aucune de ces fonctions n'affiche de succès fictif: sans configuration, elles r
 - Scanner de QR par caméra non inclus (affichage du QR + paiement par code). iOS non traité.
 - Push notifications et SMS: non branchés (notifications dans l'app + temps réel).
 - Icône de lancement Android: icône Flutter par défaut.
+
+---
+## Mise à jour 2 — Wallet ↔ Cartes, taux de change, tarification des cartes, nouveau design
+
+### À exécuter dans Supabase (SQL Editor), UNE fois, après 001–009
+`supabase/migrations/010_fx_card_issuance_wallet_cards.sql` (ne touche pas aux données existantes).
+Ensuite, dans l'application › Profil › Administration › **Cartes & Taux**:
+1. Définir les 6 taux de change (MonCash/NatCash/Plop Plop × dépôt/retrait). Sans taux, une conversion HTG↔USD est refusée (FX_RATE_MISSING).
+2. Régler les tarifs de création, la recharge initiale (0 = aucune), « recharge incluse dans le prix » (oui/non) et le coût fournisseur.
+3. Définir les frais de recharge/retrait de carte dans Admin › Tarifs (`card_fund`, `card_withdraw`).
+
+### Fonctions Edge à (re)déployer
+`card-action`, `request-deposit`, `request-withdrawal`, `card-issuer-webhook`, `service-order` et le dossier `_shared` (fichier `issuer.ts`).

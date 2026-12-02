@@ -55,6 +55,14 @@ const _codes = <String, String>{
   'REASON_REQUIRED': 'Une justification est obligatoire.',
   'PARTICIPANTS_REQUIRED': 'Ajoutez au moins un participant.',
   'PHONE_REQUIRED': 'Numéro de téléphone requis.',
+  'REQUEST_IN_PROGRESS': 'Une demande de carte est déjà en cours. Terminez-la avant d\'en créer une autre.',
+  'CARD_LIMIT_REACHED': 'Nombre maximal de cartes atteint.',
+  'CREATION_DISABLED': 'La création de cartes est temporairement désactivée.',
+  'NO_PRICING': 'Tarif de carte non configuré.',
+  'FX_RATE_MISSING': 'Taux de change non configuré pour ce canal. Contactez l\'assistance.',
+  'INSUFFICIENT_CARD_BALANCE': 'Solde de carte confirmé insuffisant.',
+  'CARD_NOT_ACTIVE': 'Cette carte n\'est pas active.',
+  'FUNDING_EXCEEDS_PRICE': 'La recharge incluse ne peut pas dépasser le prix.',
 };
 
 String errMsg(Object e) {

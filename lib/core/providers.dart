@@ -8,7 +8,7 @@ final prefsProvider = Provider<SharedPreferences>((_) => throw UnimplementedErro
 
 class StyleNotifier extends StateNotifier<KStyle> {
   final SharedPreferences p;
-  StyleNotifier(this.p) : super(KStyle.values.firstWhere((x) => x.name == p.getString('style'), orElse: () => KStyle.or));
+  StyleNotifier(this.p) : super(KStyle.values.firstWhere((x) => x.name == p.getString('style'), orElse: () => KStyle.azur));
   void set(KStyle v) { state = v; p.setString('style', v.name); }
 }
 final styleProvider = StateNotifierProvider<StyleNotifier, KStyle>((ref) => StyleNotifier(ref.read(prefsProvider)));
@@ -21,6 +21,7 @@ class LangNotifier extends StateNotifier<String> {
 }
 final langProvider = StateNotifierProvider<LangNotifier, String>((ref) => LangNotifier(ref.read(prefsProvider)));
 
+final absenceDaysProvider = StateProvider<int>((_) => 0);
 final tabProvider = StateProvider<int>((_) => 0);
 final currencyProvider = StateProvider<String>((_) => 'HTG');
 
@@ -67,3 +68,7 @@ String moduleState(Map<String, dynamic>? settings, String key) {
   if (m is Map) return '${m[key] ?? 'configuration_requise'}';
   return 'configuration_requise';
 }
+
+final issuanceReqP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('card_issuance_requests').select().order('created_at', ascending: false).limit(10));
+final cardTransfersP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('card_transfers').select().order('created_at', ascending: false).limit(20));
+final fxRatesP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('fx_rates').select().eq('active', true));

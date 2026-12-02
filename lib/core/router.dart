@@ -7,6 +7,7 @@ import 'api.dart';
 import '../features/auth/auth_screens.dart';
 import '../features/shell/shell.dart';
 import '../features/wallet/wallet_screens.dart';
+import '../features/cards/issuance_screen.dart';
 import '../features/payments/payments_screens.dart';
 import '../features/services/services_screens.dart';
 import '../features/rewards/rewards_screens.dart';
@@ -36,7 +37,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       final logged = sb.auth.currentSession != null;
       final loc = state.matchedLocation;
       if (!logged && !pub.contains(loc)) return '/login';
-      if (logged && pub.contains(loc)) return '/home';
+      if (logged && loc != '/splash' && pub.contains(loc)) return '/home';
       return null;
     },
     routes: [
@@ -70,6 +71,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       r('/security', () => const SecurityScreen()),
       r('/appearance', () => const AppearanceScreen()),
       r('/profile', () => const ProfileEditScreen()),
+      r('/card/new', () => const CardIssuanceScreen()),
       r('/admin', () => const AdminScreen()),
     ],
   );

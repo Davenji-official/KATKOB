@@ -1,4 +1,4 @@
-import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,20 +7,43 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/api.dart';
 import '../../core/i18n.dart';
 import '../../core/providers.dart';
+import '../../shared/brand.dart';
 import '../../shared/ui.dart';
 
 class Logo extends ConsumerWidget {
   final double size;
   const Logo({super.key, this.size = 56});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final p = ref.watch(paletteProvider);
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      Container(width: size, height: size, decoration: BoxDecoration(color: p.primary, borderRadius: BorderRadius.circular(size * .32)), child: Center(child: Text('K', style: TextStyle(color: p.onPrimary, fontSize: size * .6, fontWeight: FontWeight.w900)))),
-      const SizedBox(width: 12),
-      Text('KATKOB', style: TextStyle(color: p.text, fontSize: size * .5, fontWeight: FontWeight.w900, letterSpacing: 1.5)),
-    ]);
+  Widget build(BuildContext context, WidgetRef ref) => KLogo(height: size);
+}
+
+// ---------- Lancement premium animé (affiché à CHAQUE ouverture) ----------
+class _SplashPainter extends CustomPainter {
+  final double t;
+  final Color a, b;
+  _SplashPainter(this.t, this.a, this.b);
+  @override
+  void paint(Canvas c, Size s) {
+    final ctr = Offset(s.width / 2, s.height * .42);
+    final base = math.min(s.width, s.height) * .22;
+    // halo
+    c.drawCircle(ctr, base * (1.6 + .25 * math.sin(t * math.pi * 2)), Paint()..shader = RadialGradient(colors: [a.withAlpha(70), a.withAlpha(0)]).createShader(Rect.fromCircle(center: ctr, radius: base * 2.2)));
+    // anneaux qui se propagent
+    for (var i = 0; i < 3; i++) {
+      final ph = ((t * 1.4) + i / 3) % 1.0;
+      c.drawCircle(ctr, base * (.9 + ph * 1.9), Paint()..style = PaintingStyle.stroke..strokeWidth = 1.6..color = a.withAlpha((120 * (1 - ph)).round()));
+    }
+    // points en orbite
+    final fade = t < .15 ? t / .15 : (t > .85 ? (1 - t) / .15 : 1.0);
+    for (var i = 0; i < 14; i++) {
+      final ang = t * math.pi * 2 * 1.2 + i * math.pi * 2 / 14;
+      final rad = base * (1.35 + .12 * math.sin(i + t * 6));
+      final pt = ctr + Offset(math.cos(ang), math.sin(ang) * .55) * rad;
+      c.drawCircle(pt, 2.2 + (i % 3), Paint()..color = (i.isEven ? a : b).withAlpha((200 * fade).round()));
+    }
   }
+  @override
+  bool shouldRepaint(covariant _SplashPainter o) => o.t != t;
 }
 
 class SplashScreen extends ConsumerStatefulWidget {
@@ -28,20 +51,56 @@ class SplashScreen extends ConsumerStatefulWidget {
   @override
   ConsumerState<SplashScreen> createState() => _SplashState();
 }
-class _SplashState extends ConsumerState<SplashScreen> {
+class _SplashState extends ConsumerState<SplashScreen> with SingleTickerProviderStateMixin {
+  late final AnimationController ctl = AnimationController(vsync: this, duration: const Duration(milliseconds: 3400));
   @override
   void initState() {
     super.initState();
-    Timer(const Duration(milliseconds: 1400), () {
+    final prefs = ref.read(prefsProvider);
+    final last = prefs.getInt('last_open');
+    final days = last == null ? 0 : DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(last)).inDays;
+    Future.microtask(() => ref.read(absenceDaysProvider.notifier).state = days);
+    prefs.setInt('last_open', DateTime.now().millisecondsSinceEpoch);
+    ctl.forward().whenComplete(() {
       if (!mounted) return;
-      final seen = ref.read(prefsProvider).getBool('onboarded') ?? false;
-      context.go(seen ? '/login' : '/onboarding');
+      final logged = sb.auth.currentSession != null;
+      final seen = prefs.getBool('onboarded') ?? false;
+      context.go(logged ? '/home' : (seen ? '/login' : '/onboarding'));
     });
   }
   @override
+  void dispose() { ctl.dispose(); super.dispose(); }
+  @override
   Widget build(BuildContext context) {
     final p = ref.watch(paletteProvider);
-    return Scaffold(backgroundColor: p.bg, body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [const Logo(size: 72), const SizedBox(height: 14), Text(L.t('tagline'), style: TextStyle(color: p.muted, fontSize: 16))])));
+    return Scaffold(
+      backgroundColor: p.bg,
+      body: AnimatedBuilder(animation: ctl, builder: (c, _) {
+        final t = ctl.value;
+        final logoIn = Curves.easeOutBack.transform(Interval(.08, .5).transform(t));
+        final logoOp = Curves.easeOut.transform(Interval(.05, .32).transform(t));
+        final sweep = Interval(.45, .85, curve: Curves.easeInOut).transform(t);
+        final tag = Curves.easeOut.transform(Interval(.55, .85).transform(t));
+        final bar = Interval(.1, .95, curve: Curves.easeInOut).transform(t);
+        return Stack(children: [
+          Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(gradient: RadialGradient(center: const Alignment(0, -.25), radius: 1.1, colors: [Color.lerp(p.bg, p.primary, p.dark ? .14 : .10)!, p.bg])))),
+          Positioned.fill(child: CustomPaint(painter: _SplashPainter(t, p.primary, p.accent))),
+          Align(alignment: const Alignment(0, -.16), child: Opacity(opacity: logoOp, child: Transform.scale(scale: .55 + .45 * logoIn, child: ShaderMask(
+            blendMode: BlendMode.srcATop,
+            shaderCallback: (r) => LinearGradient(begin: Alignment(-1.6 + 3.2 * sweep, -.4), end: Alignment(-.6 + 3.2 * sweep, .4), colors: [Colors.transparent, Colors.white.withAlpha(170), Colors.transparent]).createShader(r),
+            child: FractionallySizedBox(widthFactor: .62, child: Image.asset('assets/images/logo.png', fit: BoxFit.contain, filterQuality: FilterQuality.high)),
+          )))),
+          Align(alignment: const Alignment(0, .42), child: Opacity(opacity: tag, child: Transform.translate(offset: Offset(0, 12 * (1 - tag)), child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(L.t('tagline').toUpperCase(), style: TextStyle(color: p.text, fontSize: 15, fontWeight: FontWeight.w700, letterSpacing: 3 + 4 * (1 - tag))),
+            const SizedBox(height: 10), Container(width: 120, height: 2, decoration: BoxDecoration(gradient: LinearGradient(colors: [Colors.transparent, p.primary, Colors.transparent]))),
+          ])))),
+          Positioned(left: 48, right: 48, bottom: 64, child: Column(children: [
+            ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: bar, minHeight: 3, backgroundColor: p.surface2, color: p.primary)),
+            const SizedBox(height: 14), Text('Powered by FIBRAXA', style: TextStyle(color: p.muted, fontSize: 11, letterSpacing: 2)),
+          ])),
+        ]);
+      }),
+    );
   }
 }
 
@@ -74,7 +133,7 @@ class _OnbState extends ConsumerState<OnboardingScreen> {
             child: PageView(controller: pc, onPageChanged: (v) => setState(() => i = v), children: [
               for (final pg in pages)
                 Padding(padding: const EdgeInsets.all(32), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  Container(width: 140, height: 140, decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(44)), child: Icon(pg.$1, size: 64, color: p.primary)),
+                  Container(width: 150, height: 150, decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(44)), child: pg.$2.startsWith('Un wallet') ? const Padding(padding: EdgeInsets.all(14), child: KLogo(height: 100)) : Icon(pg.$1, size: 64, color: p.primary)),
                   const SizedBox(height: 32),
                   Text(pg.$2, textAlign: TextAlign.center, style: TextStyle(color: p.text, fontSize: 26, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 12),

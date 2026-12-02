@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api.dart';
 import '../../core/i18n.dart';
 import '../../core/providers.dart';
+import '../../shared/brand.dart';
 import '../../shared/ui.dart';
 
 // ---------- Historique (design 1: mois en pastilles) ----------
@@ -49,6 +50,7 @@ class ReceiptScreen extends ConsumerWidget {
     Widget row(String a, String b) => Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(a, style: TextStyle(color: p.muted)), Flexible(child: Text(b, textAlign: TextAlign.end, style: TextStyle(color: p.text, fontWeight: FontWeight.w600)))]));
     return KPage(title: 'Reçu', scroll: true, body: Column(children: [
       KCard(child: Column(children: [
+        const KLogo(height: 34), const SizedBox(height: 10),
         CircleAvatar(radius: 32, backgroundColor: p.surface2, child: Icon(txIcon(s(tx['type'])), color: p.primary, size: 30)),
         const SizedBox(height: 12), Text(txLabel(s(tx['type'])), style: TextStyle(color: p.text, fontSize: 18, fontWeight: FontWeight.w700)),
         Text('${credit ? '+' : '-'}${money(tx['net_amount'], s(tx['currency']))}', style: TextStyle(color: credit ? p.positive : p.negative, fontSize: 32, fontWeight: FontWeight.w800)),
@@ -131,7 +133,7 @@ class _SendState extends ConsumerState<SendScreen> {
   }
 }
 
-// ---------- Dépôt / Retrait Mobile Money ----------
+// ---------- Dépôt / Retrait Mobile Money (taux de change par canal) ----------
 class MoneyMoveScreen extends ConsumerStatefulWidget {
   final bool deposit;
   const MoneyMoveScreen({super.key, required this.deposit});
@@ -140,26 +142,32 @@ class MoneyMoveScreen extends ConsumerStatefulWidget {
 }
 class _MoveState extends ConsumerState<MoneyMoveScreen> {
   String provider = 'moncash';
-  String cur = 'HTG';
+  String wallet = 'HTG';           // portefeuille crédité (dépôt) ou débité (retrait)
   final amount = TextEditingController(), phone = TextEditingController();
-  num fee = 0;
+  M? quote;
+  String? quoteErr;
   bool busy = false;
   String? lastRef, info;
   static const names = {'moncash': 'MonCash', 'natcash': 'NatCash', 'plopplop': 'Plop Plop'};
-  Future<void> quote() async {
+  Future<void> doQuote() async {
     final a = num.tryParse(amount.text);
-    if (a == null || a <= 0) return;
-    try { final f = await rpc('quote_fee', {'p_type': widget.deposit ? 'deposit' : 'withdrawal', 'p_amount': a, 'p_currency': cur}); if (mounted) setState(() => fee = n(f)); } catch (_) {}
+    if (a == null || a <= 0) { setState(() { quote = null; quoteErr = null; }); return; }
+    try {
+      final r = await rpc('quote_conversion', {'p_channel': provider, 'p_direction': widget.deposit ? 'deposit' : 'withdrawal', 'p_amount': a, 'p_paid_cur': 'HTG', 'p_wallet_cur': wallet});
+      if (mounted) setState(() { quote = Map<String, dynamic>.from(r as Map); quoteErr = null; });
+    } catch (e) { if (mounted) setState(() { quote = null; quoteErr = errMsg(e); }); }
   }
   Future<void> submit() async {
     final a = num.tryParse(amount.text);
     if (a == null || a <= 0) { context.toast('Montant invalide'); return; }
     setState(() { busy = true; info = null; });
     try {
-      final r = await callFn(widget.deposit ? 'request-deposit' : 'request-withdrawal', {'provider': provider, 'amount': a, 'currency': cur, 'phone': phone.text.trim()});
+      final r = await callFn(widget.deposit ? 'request-deposit' : 'request-withdrawal', widget.deposit
+          ? {'provider': provider, 'amount': a, 'currency': 'HTG', 'phone': phone.text.trim(), 'target_currency': wallet}
+          : {'provider': provider, 'amount': a, 'currency': 'HTG', 'phone': phone.text.trim(), 'source_currency': wallet});
       if (r['ok'] == true) {
         lastRef = s(r['reference']);
-        info = widget.deposit ? 'Demande créée. Terminez le paiement chez le prestataire puis touchez « Vérifier ».' : s(r['message']).isEmpty ? 'Retrait confirmé.' : s(r['message']);
+        info = widget.deposit ? 'Demande créée. Terminez le paiement chez le prestataire puis touchez « Vérifier ».' : (s(r['message']).isEmpty ? 'Retrait confirmé.' : s(r['message']));
         if (widget.deposit && s(r['payment_url']).isNotEmpty) await openUrl(s(r['payment_url']));
         refreshAll(ref);
       } else {
@@ -184,17 +192,26 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
     final st = ref.watch(settingsP).valueOrNull;
     final dep = widget.deposit;
     final hist = ref.watch(dep ? depositsP : withdrawalsP);
+    final q = quote;
+    final rate = q?['rate'];
     return KPage(title: dep ? L.t('deposit') : L.t('withdraw'), scroll: true, body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       StateBanner(moduleState(st, provider), names[provider]!),
-      Row(children: [for (final k in names.keys) Expanded(child: Padding(padding: const EdgeInsets.only(right: 8), child: KCard(color: provider == k ? p.primary : p.surface, pad: const EdgeInsets.symmetric(vertical: 14), onTap: () => setState(() { provider = k; if (k != 'moncash') cur = cur; }), child: Center(child: Text(names[k]!, style: TextStyle(fontWeight: FontWeight.w700, color: provider == k ? p.onPrimary : p.text))))))]),
+      Row(children: [for (final k in names.keys) Expanded(child: Padding(padding: const EdgeInsets.only(right: 8), child: KCard(color: provider == k ? p.primary : p.surface, pad: const EdgeInsets.symmetric(vertical: 14), onTap: () { setState(() => provider = k); doQuote(); }, child: Center(child: Text(names[k]!, style: TextStyle(fontWeight: FontWeight.w700, color: provider == k ? p.onPrimary : p.text))))))]),
       const SizedBox(height: 14),
-      Chips(const ['HTG', 'USD'], cur, (v) { setState(() => cur = v); quote(); }),
+      Text(dep ? 'Portefeuille à créditer' : 'Portefeuille à débiter', style: TextStyle(color: p.muted, fontSize: 12)), const SizedBox(height: 6),
+      Chips(const ['HTG', 'USD'], wallet, (v) { setState(() => wallet = v); doQuote(); }),
       const SizedBox(height: 12),
-      KField(amount, L.t('amount'), type: const TextInputType.numberWithOptions(decimal: true), icon: Icons.payments_outlined, onChanged: (_) => quote()),
+      KField(amount, dep ? 'Montant payé (HTG)' : 'Montant à recevoir (HTG)', type: const TextInputType.numberWithOptions(decimal: true), icon: Icons.payments_outlined, onChanged: (_) => doQuote()),
       KField(phone, dep ? 'Numéro ${names[provider]} (facultatif)' : 'Numéro ${names[provider]} du bénéficiaire', type: TextInputType.phone, icon: Icons.phone_outlined),
       KCard(child: Column(children: [
-        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(L.t('fees'), style: TextStyle(color: p.muted)), Text(money(fee, cur), style: TextStyle(color: p.text, fontWeight: FontWeight.w700))]),
-        if (!dep) ...[const SizedBox(height: 6), Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Total réservé', style: TextStyle(color: p.muted)), Text(money((num.tryParse(amount.text) ?? 0) + fee, cur), style: TextStyle(color: p.text, fontWeight: FontWeight.w700))])],
+        if (quoteErr != null) Text(quoteErr!, style: TextStyle(color: p.negative)),
+        if (q != null) ...[
+          if (rate != null) Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Taux appliqué', style: TextStyle(color: p.muted)), Text('1 USD = ${n(rate)} HTG', style: TextStyle(color: p.text, fontWeight: FontWeight.w700))]),
+          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(L.t('fees'), style: TextStyle(color: p.muted)), Text(money(q['fee'], 'HTG'), style: TextStyle(color: p.text, fontWeight: FontWeight.w700))]),
+          const Divider(),
+          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(dep ? 'Crédité sur le portefeuille' : 'Débité du portefeuille', style: TextStyle(color: p.text, fontWeight: FontWeight.w800)), Text(money(dep ? q['wallet_amount'] : q['total_wallet'], wallet), style: TextStyle(color: p.primary, fontWeight: FontWeight.w800, fontSize: 18))]),
+        ],
+        if (q == null && quoteErr == null) Text('Saisissez un montant pour voir le détail.', style: TextStyle(color: p.muted, fontSize: 12)),
       ])),
       const SizedBox(height: 14),
       KButton(dep ? 'Créer le dépôt' : 'Demander le retrait', loading: busy, onPressed: submit),

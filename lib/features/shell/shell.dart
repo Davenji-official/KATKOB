@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/api.dart';
 import '../../core/i18n.dart';
 import '../../core/providers.dart';
+import '../../shared/brand.dart';
 import '../../shared/charts.dart';
 import '../../shared/ui.dart';
 import '../cards/cards_screen.dart';
@@ -140,18 +141,26 @@ class HomeTab extends ConsumerWidget {
     final cur = ref.watch(currencyProvider);
     final prof = ref.watch(profileP);
     final unread = ref.watch(notifsP).valueOrNull?.where((e) => e['read'] == false).length ?? 0;
-    final first = (prof.valueOrNull?['full_name'] ?? '').toString().split(' ').first;
+    final fullName = (prof.valueOrNull?['full_name'] ?? '').toString().trim();
+    final greet = greetingFor(DateTime.now(), fullName, ref.watch(absenceDaysProvider), ref.watch(langProvider));
     return RefreshIndicator(
       onRefresh: () async => refreshAll(ref),
       child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
         Row(children: [
-          CircleAvatar(radius: 24, backgroundColor: p.primary, child: Text(first.isEmpty ? 'K' : first[0].toUpperCase(), style: TextStyle(color: p.onPrimary, fontWeight: FontWeight.w800, fontSize: 20))),
-          const SizedBox(width: 12),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${L.t('hello')}, ${first.isEmpty ? 'KATKOB' : first}', style: TextStyle(color: p.text, fontSize: 20, fontWeight: FontWeight.w800)), Text(shortDate(DateTime.now().toIso8601String()).split(',').first, style: TextStyle(color: p.muted, fontSize: 12))])),
+          const KLogo(height: 34), const Spacer(),
           Stack(children: [
             IconButton(onPressed: () => context.push('/notifications'), icon: Icon(Icons.notifications_none, color: p.text)),
             if (unread > 0) Positioned(right: 8, top: 8, child: CircleAvatar(radius: 8, backgroundColor: p.negative, child: Text('$unread', style: const TextStyle(fontSize: 10, color: Colors.white)))),
           ]),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          InkWell(borderRadius: BorderRadius.circular(40), onTap: () => context.push('/profile'), child: KAvatar(url: prof.valueOrNull?['avatar_url'] as String?, name: fullName, radius: 28)),
+          const SizedBox(width: 14),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(greet.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.text, fontSize: 20, fontWeight: FontWeight.w800, height: 1.15)),
+            const SizedBox(height: 2), Text(greet.subtitle, style: TextStyle(color: p.muted, fontSize: 12.5)),
+          ])),
         ]),
         const SizedBox(height: 16),
         Chips(const ['HTG', 'USD'], cur, (v) => ref.read(currencyProvider.notifier).state = v),
@@ -191,7 +200,7 @@ class _Action extends ConsumerWidget {
   }
 }
 
-// Carte de solde: dégradé selon le design actif (argent/or, lime, noir, verre bleu, violet)
+// Carte du portefeuille KATKOB — même design que les cartes Visa/Mastercard, adapté à chaque style
 class BalanceCard extends ConsumerWidget {
   const BalanceCard({super.key});
   @override
@@ -201,32 +210,14 @@ class BalanceCard extends ConsumerWidget {
     final prof = ref.watch(profileP).valueOrNull;
     final b = ref.watch(balancesP).valueOrNull?.where((e) => e['currency'] == cur).toList() ?? [];
     final row = b.isEmpty ? <String, dynamic>{} : b.first;
-    final avail = n(row['available']);
-    final whole = avail.truncate();
-    final cents = ((avail - whole) * 100).round().toString().padLeft(2, '0');
-    final fg = p.cardText;
-    return KCard(
-      gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: p.card), pad: const EdgeInsets.all(22), radius: 30,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('KATKOB', style: TextStyle(color: fg, fontWeight: FontWeight.w900, letterSpacing: 2)), Icon(Icons.wifi, color: fg.withAlpha(180))]),
-        const SizedBox(height: 22),
-        Text('${L.t('available')} · $cur', style: TextStyle(color: fg.withAlpha(170), fontSize: 13)),
-        const SizedBox(height: 4),
-        RichText(text: TextSpan(children: [
-          TextSpan(text: cur == 'USD' ? r'$' : 'G ', style: TextStyle(color: fg, fontSize: 22, fontWeight: FontWeight.w700)),
-          TextSpan(text: _grp(whole), style: TextStyle(color: fg, fontSize: 40, fontWeight: FontWeight.w800)),
-          TextSpan(text: '.$cents', style: TextStyle(color: fg.withAlpha(120), fontSize: 26, fontWeight: FontWeight.w700)),
-        ])),
-        const SizedBox(height: 14),
-        Row(children: [
-          _mini(L.t('pending'), n(row['pending_in']), cur, fg), const SizedBox(width: 22), _mini(L.t('reserved'), n(row['reserved']), cur, fg),
-          const Spacer(), Text((prof?['full_name'] ?? '').toString().toUpperCase(), style: TextStyle(color: fg.withAlpha(200), fontSize: 11, letterSpacing: 1)),
-        ]),
-      ]),
+    final look = cardLook(p);
+    Widget mini(String l, num v) => Text('$l ${money(v, cur)}', style: TextStyle(color: look.backText.withAlpha(190), fontSize: 11.5));
+    return KatkobCard(
+      label: '${L.t('available')} · $cur', amount: n(row['available']), currency: cur, name: s(prof?['full_name']).toUpperCase(),
+      expiry: 'WALLET $cur',
+      mark: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [mini(L.t('pending'), n(row['pending_in'])), const SizedBox(height: 2), mini(L.t('reserved'), n(row['reserved']))]),
     );
   }
-  static String _grp(int v) => v.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (m) => ',');
-  Widget _mini(String l, num v, String cur, Color fg) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(l, style: TextStyle(color: fg.withAlpha(150), fontSize: 11)), Text(money(v, cur), style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 13))]);
 }
 
 // Envoi rapide (design 3) — destinataires récents issus de l'historique

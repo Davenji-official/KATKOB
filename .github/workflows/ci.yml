@@ -19,6 +19,8 @@ jobs:
           flutter create --platforms=android,web --org cash.katkob --project-name katkob /tmp/scaffold
           cp -r /tmp/scaffold/android /tmp/scaffold/web .
           python3 tools/patch_android.py
+          pip install pillow
+          python3 tools/make_icons.py
       - run: flutter pub get
       - name: Tests unitaires
         run: flutter test

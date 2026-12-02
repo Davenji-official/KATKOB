@@ -9,6 +9,7 @@ import '../../core/api.dart';
 import '../../core/i18n.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
+import '../../shared/brand.dart';
 import '../../shared/ui.dart';
 
 // ================= PROFIL (onglet) =================
@@ -24,7 +25,7 @@ class SettingsTab extends ConsumerWidget {
     return ListView(padding: const EdgeInsets.all(16), children: [
       Text(L.t('settings'), style: TextStyle(color: p.text, fontSize: 28, fontWeight: FontWeight.w800)), const SizedBox(height: 14),
       KCard(child: Row(children: [
-        CircleAvatar(radius: 32, backgroundColor: p.primary, child: Text(s(prof?['full_name']).isEmpty ? 'K' : s(prof?['full_name'])[0].toUpperCase(), style: TextStyle(color: p.onPrimary, fontSize: 28, fontWeight: FontWeight.w800))),
+        KAvatar(url: prof?['avatar_url'] as String?, name: s(prof?['full_name']), radius: 34),
         const SizedBox(width: 14),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(s(prof?['full_name']), style: TextStyle(color: p.text, fontSize: 18, fontWeight: FontWeight.w800)), Text(s(prof?['email']), style: TextStyle(color: p.muted, fontSize: 12)),
@@ -48,7 +49,7 @@ class SettingsTab extends ConsumerWidget {
       }),
       const SizedBox(height: 12),
       KButton(L.t('logout'), secondary: true, icon: Icons.logout, onPressed: () async { await sb.auth.signOut(); }),
-      const SizedBox(height: 10), Center(child: Text('KATKOB · Powered by FIBRAXA · ${L.t('tagline')}', style: TextStyle(color: p.muted, fontSize: 11))),
+      const SizedBox(height: 10), Column(children: [const KLogo(height: 40), const SizedBox(height: 6), Text('Powered by FIBRAXA · ${L.t('tagline')}', style: TextStyle(color: p.muted, fontSize: 11))]),
     ]);
   }
 }
@@ -128,12 +129,28 @@ class _ProfEditState extends ConsumerState<ProfileEditScreen> {
   final name = TextEditingController(), phone = TextEditingController(), addr = TextEditingController(), user = TextEditingController();
   String cur = 'HTG';
   bool loaded = false;
+  Future<void> _pickAvatar() async {
+    final x = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 80, maxWidth: 800);
+    if (x == null || !mounted) return;
+    await guard(context, () async {
+      final path = '${uid!}/avatar_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      await sb.storage.from('avatars').uploadBinary(path, await x.readAsBytes(), fileOptions: const FileOptions(contentType: 'image/jpeg'));
+      final url = sb.storage.from('avatars').getPublicUrl(path);
+      await sb.from('profiles').update({'avatar_url': url}).eq('id', uid!);
+      ref.invalidate(profileP);
+    }, ok: 'Photo de profil mise à jour');
+  }
   @override
   Widget build(BuildContext context) {
     final p = ref.watch(paletteProvider);
     return KPage(title: 'Mes informations', scroll: true, body: asyncBody(ref.watch(profileP), (pr) {
       if (!loaded) { name.text = s(pr['full_name']); phone.text = s(pr['phone']); addr.text = s(pr['address']); user.text = s(pr['username']); cur = s(pr['primary_currency']); loaded = true; }
       return Column(children: [
+        Center(child: Stack(children: [
+          KAvatar(url: pr['avatar_url'] as String?, name: s(pr['full_name']), radius: 54),
+          Positioned(right: 0, bottom: 0, child: InkWell(onTap: _pickAvatar, child: CircleAvatar(radius: 18, backgroundColor: p.primary, child: Icon(Icons.photo_camera, color: p.onPrimary, size: 18)))),
+        ])),
+        const SizedBox(height: 18),
         KField(name, L.t('name'), icon: Icons.person_outline), KField(user, 'Nom d\'utilisateur (facultatif)', icon: Icons.alternate_email),
         KField(phone, L.t('phone'), type: TextInputType.phone, icon: Icons.phone_outlined), KField(addr, 'Adresse', icon: Icons.home_outlined),
         Align(alignment: Alignment.centerLeft, child: Chips(const ['HTG', 'USD'], cur, (v) => setState(() => cur = v))), const SizedBox(height: 12),

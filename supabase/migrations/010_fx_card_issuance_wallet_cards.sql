@@ -14,7 +14,7 @@ alter table ledger_accounts add constraint ledger_accounts_kind_check
 -- 1) Taux de change HTG par 1 USD, indépendants par canal et par sens (versionnés)
 create table if not exists fx_rates(
   id uuid primary key default gen_random_uuid(),
-  channel text not null check (channel in ('moncash','natcash','plopplop')),
+  channel text not null check (channel in ('moncash','natcash')),
   direction text not null check (direction in ('deposit','withdrawal')),
   rate numeric(18,6) not null check (rate>0),   -- HTG pour 1 USD
   active boolean not null default true, version int not null default 1,
@@ -60,7 +60,7 @@ declare uid uuid:=auth.uid(); v_fee numeric; d deposit_requests; v_t text:=coale
 begin
   if uid is null then raise exception 'AUTH_REQUIRED'; end if;
   perform assert_active(uid);
-  if p_provider not in ('moncash','natcash','plopplop') then raise exception 'PROVIDER_INVALID'; end if;
+  if p_provider not in ('moncash','natcash') then raise exception 'PROVIDER_INVALID'; end if;
   if p_amount is null or p_amount<=0 or p_amount<>round(p_amount,2) then raise exception 'INVALID_AMOUNT'; end if;
   if p_currency not in ('HTG','USD') or v_t not in ('HTG','USD') then raise exception 'INVALID_CURRENCY'; end if;
   perform enforce_limits(uid,'deposit',p_amount,p_currency);
@@ -112,7 +112,7 @@ declare uid uuid:=auth.uid(); v_src text:=coalesce(p_source_currency,p_currency)
 begin
   if uid is null then raise exception 'AUTH_REQUIRED'; end if;
   perform assert_active(uid);
-  if p_provider not in ('moncash','natcash','plopplop') then raise exception 'PROVIDER_INVALID'; end if;
+  if p_provider not in ('moncash','natcash') then raise exception 'PROVIDER_INVALID'; end if;
   if p_amount is null or p_amount<=0 or p_amount<>round(p_amount,2) then raise exception 'INVALID_AMOUNT'; end if;
   if p_currency not in ('HTG','USD') or v_src not in ('HTG','USD') then raise exception 'INVALID_CURRENCY'; end if;
   if coalesce(trim(p_phone),'')='' then raise exception 'PHONE_REQUIRED'; end if;

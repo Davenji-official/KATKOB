@@ -2,7 +2,7 @@
 create table if not exists payment_providers(
   provider text primary key, label text, state text not null default 'configuration_requise', last_sync timestamptz, last_error text
 );
-insert into payment_providers(provider,label) values('moncash','MonCash (Digicel)'),('natcash','NatCash (Natcom)'),('plopplop','Pay''m Plop Plop'),('card_issuer','Émetteur de cartes'),('kyc','Fournisseur KYC'),('services','Recharges et factures') on conflict do nothing;
+insert into payment_providers(provider,label) values('moncash','MonCash'),('natcash','NatCash'),('card_issuer','Émetteur de cartes'),('kyc','Fournisseur KYC'),('services','Recharges et factures') on conflict do nothing;
 
 create table if not exists provider_transactions(
   id uuid primary key default gen_random_uuid(), provider text not null, direction text, reference text, payload jsonb, status text, created_at timestamptz default now()
@@ -18,7 +18,7 @@ create table if not exists mobile_money_accounts(
 create table if not exists deposit_requests(
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references profiles(id),
-  provider text not null check (provider in ('moncash','natcash','plopplop')),
+  provider text not null check (provider in ('moncash','natcash')),
   amount numeric(20,2) not null check (amount>0), currency text not null, fee numeric(20,2) not null default 0,
   phone text, reference text not null unique, provider_reference text, payment_url text,
   status text not null default 'initiee' check (status in ('initiee','en_attente','en_traitement','confirmee','echouee','annulee')),
@@ -27,7 +27,7 @@ create table if not exists deposit_requests(
 create table if not exists withdrawal_requests(
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references profiles(id),
-  provider text not null check (provider in ('moncash','natcash','plopplop')),
+  provider text not null check (provider in ('moncash','natcash')),
   amount numeric(20,2) not null check (amount>0), currency text not null, fee numeric(20,2) not null default 0,
   phone text not null, reference text not null unique, provider_reference text,
   status text not null default 'en_attente' check (status in ('initiee','en_attente','en_traitement','confirmee','echouee','annulee')),
@@ -83,7 +83,7 @@ declare uid uuid:=auth.uid(); v_fee numeric; d deposit_requests;
 begin
   if uid is null then raise exception 'AUTH_REQUIRED'; end if;
   perform assert_active(uid);
-  if p_provider not in ('moncash','natcash','plopplop') then raise exception 'PROVIDER_INVALID'; end if;
+  if p_provider not in ('moncash','natcash') then raise exception 'PROVIDER_INVALID'; end if;
   if p_amount is null or p_amount<=0 or p_amount<>round(p_amount,2) then raise exception 'INVALID_AMOUNT'; end if;
   perform enforce_limits(uid,'deposit',p_amount,p_currency);
   v_fee := quote_fee('deposit',p_amount,p_currency);
@@ -127,7 +127,7 @@ declare uid uuid:=auth.uid(); v_fee numeric; acc uuid; v_avail numeric; w withdr
 begin
   if uid is null then raise exception 'AUTH_REQUIRED'; end if;
   perform assert_active(uid);
-  if p_provider not in ('moncash','natcash','plopplop') then raise exception 'PROVIDER_INVALID'; end if;
+  if p_provider not in ('moncash','natcash') then raise exception 'PROVIDER_INVALID'; end if;
   if p_amount is null or p_amount<=0 or p_amount<>round(p_amount,2) then raise exception 'INVALID_AMOUNT'; end if;
   if coalesce(trim(p_phone),'')='' then raise exception 'PHONE_REQUIRED'; end if;
   if (select kyc_level from profiles where id=uid)<1 then raise exception 'KYC_REQUIRED'; end if;

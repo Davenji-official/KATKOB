@@ -62,6 +62,11 @@ const _codes = <String, String>{
   'FX_RATE_MISSING': 'Taux de change non configuré pour ce canal. Contactez l\'assistance.',
   'INSUFFICIENT_CARD_BALANCE': 'Solde de carte confirmé insuffisant.',
   'CARD_NOT_ACTIVE': 'Cette carte n\'est pas active.',
+  'CARD_KYC_REQUIRED': 'Votre dossier carte doit d\'abord être complété et approuvé.',
+  'BRAND_UNAVAILABLE': 'Ce type de carte n\'est pas disponible.',
+  'PROFILE_INCOMPLETE': 'Complétez votre téléphone et votre date de naissance dans Mes informations.',
+  'CARD_KYC_LOCKED': 'Votre dossier carte est déjà transmis ou approuvé.',
+  'INVALID_INPUT': 'Certains champs obligatoires sont vides.',
   'FUNDING_EXCEEDS_PRICE': 'La recharge incluse ne peut pas dépasser le prix.',
 };
 

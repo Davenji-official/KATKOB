@@ -72,3 +72,4 @@ String moduleState(Map<String, dynamic>? settings, String key) {
 final issuanceReqP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('card_issuance_requests').select().order('created_at', ascending: false).limit(10));
 final cardTransfersP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('card_transfers').select().order('created_at', ascending: false).limit(20));
 final fxRatesP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('fx_rates').select().eq('active', true));
+final cardKycP = FutureProvider.autoDispose<M?>((ref) async => await sb.from('card_kyc_profiles').select().eq('user_id', uid!).maybeSingle());

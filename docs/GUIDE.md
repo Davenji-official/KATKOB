@@ -33,9 +33,8 @@ Les secrets des prestataires se saisissent dans **Edge Functions → Secrets** (
 | Module | État initial | Pour l'activer |
 |---|---|---|
 | Inscription, wallet, ledger, transferts, demandes de paiement, split, épargne, cashback, fidélité, parrainage, entreprises, support, admin | Opérationnel (100 % base de données) | — |
-| MonCash dépôt | Configuration requise | Compte marchand Digicel → secrets `MONCASH_*` → Admin › Prestataires › moncash = ON |
-| MonCash retrait | Configuration requise | + activation API Transfer chez Digicel, `MONCASH_PAYOUT_ENABLED=true` |
-| NatCash, Plop Plop | Configuration requise | Contrat + documentation API; adapter `mobile-money-webhook` et créer l'adaptateur |
+| MonCash / NatCash dépôt | Configuration requise | Secrets `GATEWAY_*` (voir guide privé) → Admin › Prestataires › moncash / natcash = ON |
+| MonCash / NatCash retrait | Configuration requise | + `GATEWAY_PAYOUT_ENABLED=true` |
 | Cartes Visa/Mastercard | Configuration requise | Contrat émetteur; implémenter `supabase/functions/_shared/issuer.ts` |
 | KYC automatique | Configuration requise | Le KYC manuel (revue admin) fonctionne déjà |
 | Recharges, factures, produits numériques | Configuration requise | Contrat fournisseur; adapter `service-order` puis `SERVICE_ADAPTER_READY=true` |
@@ -61,9 +60,17 @@ Aucune de ces fonctions n'affiche de succès fictif: sans configuration, elles r
 ### À exécuter dans Supabase (SQL Editor), UNE fois, après 001–009
 `supabase/migrations/010_fx_card_issuance_wallet_cards.sql` (ne touche pas aux données existantes).
 Ensuite, dans l'application › Profil › Administration › **Cartes & Taux**:
-1. Définir les 6 taux de change (MonCash/NatCash/Plop Plop × dépôt/retrait). Sans taux, une conversion HTG↔USD est refusée (FX_RATE_MISSING).
+1. Définir les 6 taux de change (MonCash/NatCash × dépôt/retrait). Sans taux, une conversion HTG↔USD est refusée (FX_RATE_MISSING).
 2. Régler les tarifs de création, la recharge initiale (0 = aucune), « recharge incluse dans le prix » (oui/non) et le coût fournisseur.
 3. Définir les frais de recharge/retrait de carte dans Admin › Tarifs (`card_fund`, `card_withdraw`).
 
 ### Fonctions Edge à (re)déployer
 `card-action`, `request-deposit`, `request-withdrawal`, `card-issuer-webhook`, `service-order` et le dossier `_shared` (fichier `issuer.ts`).
+
+---
+## Mise à jour 3 — Passerelle de paiement (dépôts / retraits MonCash et NatCash)
+- Exécuter `supabase/migrations/011_hide_providers_gateway.sql` (après 010).
+- Fonctions Edge: `request-deposit`, `verify-provider-transaction`, `request-withdrawal`, `gateway-webhook`, `process-pending` + `_shared`. **Supprimer** `mobile-money-webhook` et `_shared/moncash.ts` s'ils existent déjà dans le dépôt.
+- Secrets Edge Functions: `GATEWAY_BASE_URL`, `GATEWAY_CLIENT_ID`, `GATEWAY_CLIENT_SECRET`, `GATEWAY_PAYOUT_ENABLED`, `CRON_SECRET`.
+- GitHub Secrets: `CRON_SECRET` (même valeur) — le workflow « Réconciliation des paiements » appelle `process-pending` toutes les 5 minutes.
+- Les noms des prestataires ne figurent ni dans l'application, ni dans la base, ni dans ce dépôt. Les détails de configuration se trouvent dans le guide privé (à ne PAS publier).

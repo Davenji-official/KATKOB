@@ -260,10 +260,16 @@ class _CardsAdmin extends ConsumerWidget {
         TextButton(onPressed: () => editFx(ch, 'deposit', rateOf(ch, 'deposit')), child: Text('Dépôt: ${rateOf(ch, 'deposit') ?? 'non défini'}')),
         TextButton(onPressed: () => editFx(ch, 'withdrawal', rateOf(ch, 'withdrawal')), child: Text('Retrait: ${rateOf(ch, 'withdrawal') ?? 'non défini'}')),
       ]))),
+      const Section('Liquidités cartes'),
+      KButton('Voir le solde du compte émetteur (USD)', secondary: true, icon: Icons.account_balance_wallet_outlined, onPressed: () => guard(context, () async {
+        final r = await callFn('card-action', {'action': 'balance'});
+        if (!context.mounted) return;
+        await showDialog(context: context, builder: (ctx) => AlertDialog(title: const Text('Liquidités'), content: Text(r['ok'] == true ? 'Solde disponible: ${money(r['balance'], 'USD')}\nIl doit couvrir la recharge initiale de chaque nouvelle carte.' : s(r['message'])), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fermer'))]));
+      })),
       const Section('Demandes de cartes'),
       asyncBody(ref.watch(_issuanceAllP), (rows) => Column(children: [
         for (final r in rows) ListTile(dense: true, contentPadding: EdgeInsets.zero, title: Text('${r['reference']} · ${r['brand']} · ${money(r['total_amount'], 'USD')}', style: TextStyle(color: p.text)), subtitle: Text('${r['status']} · ${shortDate(r['created_at'])}${s(r['error']).isEmpty ? '' : '\n${r['error']}'}', style: TextStyle(color: p.muted, fontSize: 12)),
-          trailing: r['status'] == 'financement_echoue' ? TextButton(onPressed: () async { final reason = await promptDialog(context, 'Libérer les fonds réservés: justification'); if (reason == null || reason.isEmpty || !context.mounted) return; await guard(context, () async { await rpc('admin_release_issuance_funding', {'p_ref': r['reference'], 'p_reason': reason}); ref.invalidate(_issuanceAllP); }, ok: 'Fonds libérés'); }, child: const Text('Libérer')) : null),
+          trailing: r['status'] == 'creation_en_cours' ? TextButton(onPressed: () async { final reason = await promptDialog(context, 'Annuler (carte non créée chez l\'émetteur): justification'); if (reason == null || reason.isEmpty || !context.mounted) return; await guard(context, () async { await rpc('admin_fail_issuance', {'p_ref': r['reference'], 'p_reason': reason}); ref.invalidate(_issuanceAllP); }, ok: 'Demande annulée, fonds libérés'); }, child: const Text('Annuler')) : r['status'] == 'financement_echoue' ? TextButton(onPressed: () async { final reason = await promptDialog(context, 'Libérer les fonds réservés: justification'); if (reason == null || reason.isEmpty || !context.mounted) return; await guard(context, () async { await rpc('admin_release_issuance_funding', {'p_ref': r['reference'], 'p_reason': reason}); ref.invalidate(_issuanceAllP); }, ok: 'Fonds libérés'); }, child: const Text('Libérer')) : null),
       ])),
     ]);
   }

@@ -1,55 +1,39 @@
-import { authUser, admin, json, preflight, configRequired, moduleState, missingEnv } from "../_shared/util.ts";
-import { getIssuer, ISSUER_REQUIRED, IssuerRejected, CardIssuer } from "../_shared/issuer.ts";
+import { authUser, admin, json, preflight, configRequired, moduleState, missingEnv, touchProvider } from "../_shared/util.ts";
+import { getIssuer, ISSUER_REQUIRED, IssuerRejected, HttpCardIssuer, ID_TYPES } from "../_shared/issuer.ts";
+import { processIssuance, refreshCardKyc } from "../_shared/cardflow.ts";
 
 type SB = ReturnType<typeof admin>;
-const NOT_READY = "Aucun adaptateur d'émetteur installé (supabase/functions/_shared/issuer.ts). Aucune carte n'a été créée et aucun solde n'a été modifié.";
+const bytesToB64 = (b: Uint8Array) => { let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
 
-// ---- Étape création (idempotente, reprenable) ----
-async function createStep(sb: SB, issuer: CardIssuer, r: Record<string, any>) {
-  if (r.card_id) return { card_id: r.card_id as string };
-  await sb.rpc("issuance_mark", { p_ref: r.reference, p_status: "creation_en_cours", p_provider_ref: null, p_error: null });
-  let card = null;
+async function kycSubmit(sb: SB, issuer: HttpCardIssuer, userId: string) {
+  const { data: p } = await sb.from("profiles").select("full_name,email,phone,birth_date,kyc_status").eq("id", userId).single();
+  const { data: k } = await sb.from("card_kyc_profiles").select("*").eq("user_id", userId).maybeSingle();
+  if (p?.kyc_status !== "verifie") return { ok: false, message: "Votre identité doit d'abord être approuvée." };
+  if (!k) return { ok: false, message: "Complétez d'abord le formulaire carte." };
+  if (k.provider_status === "approuve") return { ok: true, status: "approuve" };
+  if (k.provider_status === "en_cours") return { ok: true, status: "en_cours", message: "Dossier déjà transmis." };
+  if (!ID_TYPES.includes(k.id_type)) return { ok: false, message: "Type de pièce invalide." };
+  const { data: doc } = await sb.from("kyc_documents").select("storage_path").eq("user_id", userId).eq("kind", "id_front").order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (!doc) return { ok: false, message: "Document d'identité introuvable. Renvoyez votre pièce dans Vérification d'identité." };
+  const dl = await sb.storage.from("kyc").download(doc.storage_path);
+  if (dl.error || !dl.data) return { ok: false, message: "Lecture du document impossible." };
+  const img = bytesToB64(new Uint8Array(await dl.data.arrayBuffer()));
+  const parts = String(p.full_name).trim().split(/\s+/); const first = parts.shift() ?? ""; const last = parts.join(" ") || first;
+  let digits = String(p.phone ?? "").replace(/\D/g, ""); if (digits.length === 8) digits = "509" + digits;
+  const params: Record<string, string> = {
+    first_name: first, last_name: last, id_number: k.id_number, email: p.email, phone_number: digits, date_of_birth: String(p.birth_date), dial_code: "+509",
+    line1: k.line1, state: k.state ?? "", postal_code: k.postal_code ?? "", city: k.city, country: "HTI", id_type: k.id_type,
+    occupation: k.occupation ?? "", employment_status: k.employment_status ?? "", account_purpose: k.account_purpose ?? "", annual_salary: k.annual_salary ?? "",
+    expected_monthly_volume: k.expected_monthly_volume ?? "", place_of_birth: k.place_of_birth ?? "",
+  };
   try {
-    card = await issuer.findByReference(r.reference);                       // avant toute nouvelle émission (timeout précédent)
-    if (!card) {
-      const { data: prof } = await sb.from("profiles").select("full_name").eq("id", r.user_id).single();
-      card = await issuer.issue({ holderName: prof?.full_name ?? "", currency: r.currency, brand: r.brand, reference: r.reference });
-    }
+    await issuer.kycSubmit(params, img);
+    await sb.rpc("card_kyc_set_status", { p_user: userId, p_status: "en_cours", p_customer: null, p_error: null });
+    return { ok: true, status: "en_cours", message: "Dossier transmis. La décision peut prendre un moment." };
   } catch (e) {
-    if (e instanceof IssuerRejected) { await sb.rpc("issuance_creation_failed", { p_ref: r.reference, p_error: e.message }); return { failed: true, message: "Création refusée par l'émetteur. Aucun frais prélevé." }; }
-    return { pending: true, message: "Création en cours de vérification chez l'émetteur. Réessayez dans un instant (aucun doublon ne sera créé)." };
+    if (e instanceof IssuerRejected) { await sb.rpc("card_kyc_set_status", { p_user: userId, p_status: "refuse", p_customer: null, p_error: e.message }); return { ok: false, status: "refuse", message: "Dossier refusé: " + e.message }; }
+    return { ok: false, message: "Transmission impossible pour le moment. Réessayez." };
   }
-  const { data: row, error } = await sb.from("cards").insert({ user_id: r.user_id, brand: card.brand, kind: r.kind, last4: card.last4, expiry_month: card.expiryMonth, expiry_year: card.expiryYear, currency: r.currency, status: "active", issuer_card_token: card.token, holder_name: null }).select("id").single();
-  if (error) return { pending: true, message: "Carte créée chez l'émetteur; enregistrement local à reprendre." };
-  await sb.rpc("issuance_card_created", { p_ref: r.reference, p_card: row.id, p_provider_ref: card.token });
-  return { card_id: row.id as string };
-}
-
-// ---- Étape financement initial ----
-async function fundingStep(sb: SB, issuer: CardIssuer, r: Record<string, any>, cardId: string) {
-  if (Number(r.initial_funding) <= 0) return { ok: true, status: "financee" };
-  const { data: card } = await sb.from("cards").select("issuer_card_token").eq("id", cardId).single();
-  await sb.rpc("issuance_mark", { p_ref: r.reference, p_status: "financement_en_cours", p_provider_ref: null, p_error: null });
-  try {
-    const f = await issuer.fund(card!.issuer_card_token, Number(r.initial_funding), r.currency, `${r.reference}:fund`);   // même référence à chaque tentative
-    const { error } = await sb.rpc("issuance_funding_confirmed", { p_ref: r.reference, p_provider_ref: f.providerRef });
-    if (error) return { ok: false, status: "financement_en_cours", message: "Financement confirmé chez l'émetteur; finalisation comptable à reprendre." };
-    return { ok: true, status: "financee" };
-  } catch (e) {
-    if (e instanceof IssuerRejected) { await sb.rpc("issuance_mark", { p_ref: r.reference, p_status: "financement_echoue", p_provider_ref: null, p_error: e.message }); return { ok: false, status: "financement_echoue", message: "La carte existe mais son financement initial n'est pas confirmé. Vous pouvez réessayer." }; }
-    return { ok: false, status: "financement_en_cours", message: "Financement en cours de vérification chez l'émetteur." };
-  }
-}
-
-async function process(sb: SB, issuer: CardIssuer, reference: string) {
-  const { data: r } = await sb.from("card_issuance_requests").select("*").eq("reference", reference).single();
-  if (!r) return { ok: false, message: "Demande introuvable" };
-  if (r.status === "financee") return { ok: true, status: "financee", card_id: r.card_id };
-  if (["creation_echouee", "annulee", "financement_annule"].includes(r.status)) return { ok: false, status: r.status, message: "Demande clôturée." };
-  const c: any = await createStep(sb, issuer, r);
-  if (c.failed || c.pending) return { ok: !c.failed, status: c.failed ? "creation_echouee" : "creation_en_cours", message: c.message };
-  const f = await fundingStep(sb, issuer, { ...r, card_id: c.card_id }, c.card_id);
-  return { ok: f.ok, status: f.status, card_id: c.card_id, message: (f as any).message };
 }
 
 Deno.serve(async (req) => {
@@ -58,72 +42,97 @@ Deno.serve(async (req) => {
   const b = await req.json().catch(() => ({}));
   const sb = admin();
   const miss = missingEnv(ISSUER_REQUIRED);
-  if (miss.length || (await moduleState(sb, "cards")) !== "operationnel") return configRequired("Cartes", miss.length ? miss : ["activer le module dans l'administration"]);
-  const issuer = getIssuer();
-  if (!issuer) return json({ ok: false, state: "configuration_requise", message: NOT_READY });
-
-  const { data: prof } = await sb.from("profiles").select("kyc_status,kyc_level,status").eq("id", au.user.id).single();
+  if (miss.length || (await moduleState(sb, "cards")) !== "operationnel") return configRequired("Cartes", miss.length ? ["configuration du service"] : ["activer le module dans l'administration"]);
+  const issuer = getIssuer()!;
+  const uid = au.user.id;
+  const { data: prof } = await sb.from("profiles").select("status,kyc_status").eq("id", uid).single();
   if (prof?.status !== "active") return json({ ok: false, message: "Compte restreint" }, 403);
 
   try {
     switch (b.action) {
-      case "issue": {   // KYC, séquence, tarif et solde sont contrôlés par la base (request_card_issuance)
-        const { data: reqd, error } = await au.client.rpc("request_card_issuance", { p_brand: b.brand, p_kind: b.kind ?? "virtual", p_idem: String(b.idem ?? "") });
+      case "kyc_submit": return json(await kycSubmit(sb, issuer, uid));
+      case "kyc_status": return json(await refreshCardKyc(sb, issuer, uid));
+      case "issue": {   // KYC, KYC carte, marque, séquence, tarif et solde sont contrôlés par la base
+        const { data: reqd, error } = await au.client.rpc("request_card_issuance", { p_brand: b.brand ?? "visa", p_kind: "virtual", p_idem: String(b.idem ?? "") });
         if (error) return json({ ok: false, message: error.message }, 400);
-        return json(await process(sb, issuer, reqd.reference));
+        return json(await processIssuance(sb, issuer, reqd.reference));
       }
       case "resume":
       case "retry_funding": {
         const { data: own } = await au.client.from("card_issuance_requests").select("reference").eq("reference", b.reference).maybeSingle();
         if (!own) return json({ ok: false, message: "Demande introuvable" }, 404);
-        return json(await process(sb, issuer, b.reference));
+        return json(await processIssuance(sb, issuer, b.reference));
       }
-      case "fund": {
-        const { data: t, error } = await au.client.rpc("request_card_fund", { p_card: b.card_id, p_amount: b.amount, p_idem: String(b.idem ?? "") });
-        if (error) return json({ ok: false, message: error.message }, 400);
-        if (t.replayed && t.status !== "en_attente") return json({ ok: t.status === "confirmee", status: t.status });
-        const { data: card } = await sb.from("cards").select("issuer_card_token,currency").eq("id", b.card_id).single();
-        try {
-          const f = await issuer.fund(card!.issuer_card_token, Number(b.amount), card!.currency, t.reference);
-          await sb.rpc("finalize_card_fund", { p_ref: t.reference, p_success: true, p_provider_ref: f.providerRef, p_error: null });
-          return json({ ok: true, status: "confirmee" });
-        } catch (e) {
-          if (e instanceof IssuerRejected) { await sb.rpc("finalize_card_fund", { p_ref: t.reference, p_success: false, p_provider_ref: null, p_error: e.message }); return json({ ok: false, message: "Recharge refusée. Fonds libérés." }, 422); }
-          await sb.from("card_transfers").update({ status: "en_traitement" }).eq("reference", t.reference);
-          return json({ ok: true, status: "en_traitement", message: "Recharge en cours de vérification. Les fonds restent réservés." });
-        }
-      }
-      case "withdraw": {
-        const { data: t, error } = await au.client.rpc("request_card_withdraw", { p_card: b.card_id, p_amount: b.amount, p_idem: String(b.idem ?? "") });
-        if (error) return json({ ok: false, message: error.message }, 400);
-        if (t.replayed && t.status !== "en_attente") return json({ ok: t.status === "confirmee", status: t.status });
-        const { data: card } = await sb.from("cards").select("issuer_card_token,currency").eq("id", b.card_id).single();
-        try {
-          const f = await issuer.withdraw(card!.issuer_card_token, Number(b.amount), card!.currency, t.reference);
-          await sb.rpc("finalize_card_withdraw", { p_ref: t.reference, p_success: true, p_provider_ref: f.providerRef, p_error: null });   // le Wallet n'est crédité qu'après confirmation
-          return json({ ok: true, status: "confirmee" });
-        } catch (e) {
-          if (e instanceof IssuerRejected) { await sb.rpc("finalize_card_withdraw", { p_ref: t.reference, p_success: false, p_provider_ref: null, p_error: e.message }); return json({ ok: false, message: "Retrait de carte refusé par l'émetteur." }, 422); }
-          await sb.from("card_transfers").update({ status: "en_traitement" }).eq("reference", t.reference);
-          return json({ ok: true, status: "en_traitement", message: "Retrait en cours de vérification. Aucun crédit tant que l'émetteur n'a pas confirmé." });
-        }
+      case "balance": {   // liquidités du compte chez l'émetteur (administrateurs)
+        const { data: isAdm } = await au.client.rpc("is_admin");
+        if (!isAdm) return json({ ok: false, message: "Interdit" }, 403);
+        return json({ ok: true, balance: await issuer.mainBalance() });
       }
     }
-    // actions de gestion
-    const { data: card } = await sb.from("cards").select("*").eq("id", b.card_id).eq("user_id", au.user.id).maybeSingle();
+    // --- actions sur une carte du client ---
+    const { data: card } = await sb.from("cards").select("*").eq("id", b.card_id).eq("user_id", uid).maybeSingle();
     if (!card?.issuer_card_token) return json({ ok: false, message: "Carte introuvable" }, 404);
+    const cid = card.issuer_card_token as string;
+
+    if (b.action === "fund" || b.action === "withdraw") {
+      const fn = b.action === "fund" ? "request_card_fund" : "request_card_withdraw";
+      const { data: t, error } = await au.client.rpc(fn, { p_card: b.card_id, p_amount: b.amount, p_idem: String(b.idem ?? "") });
+      if (error) return json({ ok: false, message: error.message }, 400);
+      if (t.replayed && t.status !== "en_attente") return json({ ok: t.status === "confirmee", status: t.status });
+      const fin = b.action === "fund" ? "finalize_card_fund" : "finalize_card_withdraw";
+      const amount = Number(b.amount);
+      let before = 0;
+      try {
+        before = (await issuer.details(cid)).balance;
+        await sb.from("card_transfers").update({ provider_balance_before: before, status: "en_traitement" }).eq("reference", t.reference);
+        await issuer.fundWithdraw(cid, amount, b.action);
+        const after = (await issuer.details(cid)).balance;
+        const done = b.action === "fund" ? after >= before + amount - 0.01 : after <= before - amount + 0.01;   // contrôle par le solde réel
+        if (done) { await sb.rpc(fin, { p_ref: t.reference, p_success: true, p_provider_ref: null, p_error: null }); await sb.rpc("card_set_balance", { p_card: card.id, p_balance: after }); return json({ ok: true, status: "confirmee" }); }
+        return json({ ok: true, status: "en_traitement", message: "Opération en cours de confirmation. Les fonds restent réservés jusqu'à confirmation." });
+      } catch (e) {
+        if (e instanceof IssuerRejected) { await sb.rpc(fin, { p_ref: t.reference, p_success: false, p_provider_ref: null, p_error: e.message }); return json({ ok: false, message: "Opération refusée. Aucun montant n'a été déplacé." }, 422); }
+        await touchProvider(sb, "card_issuer", String(e));
+        return json({ ok: true, status: "en_traitement", message: "Opération en cours de vérification. Aucun doublon ne sera créé." });
+      }
+    }
     switch (b.action) {
-      case "freeze": await issuer.setStatus(card.issuer_card_token, "suspendue"); await sb.from("cards").update({ status: "suspendue" }).eq("id", card.id); break;
-      case "unfreeze": await issuer.setStatus(card.issuer_card_token, "active"); await sb.from("cards").update({ status: "active" }).eq("id", card.id); break;
-      case "close": if (Number(card.balance_confirmed) > 0) return json({ ok: false, message: "Retirez d'abord le solde de la carte vers votre portefeuille." }, 400); await issuer.setStatus(card.issuer_card_token, "fermee"); await sb.from("cards").update({ status: "fermee" }).eq("id", card.id); break;
-      case "limits": await issuer.setLimits(card.issuer_card_token, { daily: b.daily, monthly: b.monthly, perTx: b.per_tx }); await sb.from("cards").update({ daily_limit: b.daily, monthly_limit: b.monthly, per_tx_limit: b.per_tx }).eq("id", card.id); break;
-      case "controls": await issuer.setControls(card.issuer_card_token, b.controls); await sb.from("cards").update({ controls: b.controls }).eq("id", card.id); break;
-      case "sync": if (issuer.balance) { const v = await issuer.balance(card.issuer_card_token); await sb.rpc("card_set_balance", { p_card: card.id, p_balance: v }); } break;
+      case "freeze": await issuer.setStatus(cid, "frozen"); await sb.from("cards").update({ status: "suspendue" }).eq("id", card.id); break;
+      case "unfreeze": await issuer.setStatus(cid, "active"); await sb.from("cards").update({ status: "active" }).eq("id", card.id); break;
+      case "close": {
+        const d = await issuer.details(cid);
+        if (d.balance > 0.009) return json({ ok: false, message: "Retirez d'abord le solde de la carte vers votre portefeuille." }, 400);
+        await issuer.terminate(cid); await sb.from("cards").update({ status: "fermee" }).eq("id", card.id); break;
+      }
+      case "sync": {
+        const d = await issuer.details(cid);
+        const diff = await sb.rpc("card_reconcile_balance", { p_card: card.id, p_balance: d.balance });
+        const st = d.status === "active" ? "active" : d.status === "frozen" ? "suspendue" : card.status;
+        await sb.from("cards").update({ status: st, last4: d.last4 || card.last4 }).eq("id", card.id);
+        return json({ ok: true, balance: d.balance, diff: diff.data });
+      }
+      case "reveal": {   // données sensibles: transmises une seule fois, JAMAIS stockées ni journalisées
+        const d = await issuer.details(cid);
+        await sb.from("card_events").insert({ card_id: card.id, event: "details_revealed", payload: {} });
+        return json({ ok: true, number: d.number, cvv: d.cvv, expiry: d.expiryText, holder: d.holder });
+      }
+      case "history": {
+        const rows = await issuer.history(cid);
+        let n = 0;
+        for (const t of rows) {
+          const amount = Math.abs(Number(t.amount ?? t.amount_usd ?? t.value ?? NaN)); const ext = String(t.id ?? t.reference ?? t.transaction_id ?? "");
+          if (!isFinite(amount) || !ext) continue;
+          const { error } = await sb.from("card_transactions").insert({ card_id: card.id, user_id: uid, merchant_name: String(t.merchant ?? t.narrative ?? t.description ?? t.type ?? "Carte").slice(0, 80), amount, currency: "USD", status: "autorisee", external_ref: `${cid}:${ext}`, occurred_at: t.created_at ?? t.date ?? new Date().toISOString() });
+          if (!error) n++;
+        }
+        return json({ ok: true, imported: n, seen: rows.length });
+      }
       default: return json({ ok: false, message: "Action inconnue" }, 400);
     }
-    await sb.from("card_events").insert({ card_id: card.id, event: `user_${b.action}`, payload: b });
+    await sb.from("card_events").insert({ card_id: card.id, event: `user_${b.action}`, payload: {} });
     return json({ ok: true });
   } catch (e) {
-    return json({ ok: false, message: "Opération impossible pour le moment: " + String(e).slice(0, 120) }, 502);
+    if (e instanceof IssuerRejected) return json({ ok: false, message: "Opération refusée: " + e.message }, 422);
+    return json({ ok: false, message: "Service momentanément indisponible. Réessayez." }, 502);
   }
 });

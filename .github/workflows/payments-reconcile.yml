@@ -1,0 +1,14 @@
+name: Réconciliation des paiements (toutes les 5 min)
+on:
+  schedule: [{ cron: '*/5 * * * *' }]
+  workflow_dispatch:
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Appeler process-pending
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl -sS -m 120 -X POST "$SUPABASE_URL/functions/v1/process-pending" -H "x-cron-secret: $CRON_SECRET" -H "Content-Type: application/json" -d '{}'

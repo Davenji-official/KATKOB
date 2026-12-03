@@ -1,30 +1,42 @@
-// Webhook émetteur (format normalisé KATKOB — adaptez le parsing à la documentation réelle de votre émetteur).
-// Header x-katkob-signature = HMAC-SHA256 hex du corps avec CARD_ISSUER_WEBHOOK_SECRET.
-import { admin, json, hmacHex, safeEqual, env } from "../_shared/util.ts";
+// Notifications de l'émetteur (virtualcard.created.complete / withdrawal.success / transaction.declined.terminated).
+// L'émetteur ne documente pas de signature: l'URL porte un jeton secret (?k=CARD_WEBHOOK_TOKEN) ET chaque événement est
+// re-vérifié auprès de l'émetteur (détails de la carte) avant toute écriture comptable.
+import { admin, json, safeEqual, env } from "../_shared/util.ts";
+import { getIssuer } from "../_shared/issuer.ts";
+import { completeIssuance } from "../_shared/cardflow.ts";
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ ok: false }, 405);
-  const secret = env("CARD_ISSUER_WEBHOOK_SECRET");
-  if (!secret) return json({ ok: false, state: "configuration_requise" }, 503);
-  const raw = await req.text();
-  if (!safeEqual(req.headers.get("x-katkob-signature") ?? "", await hmacHex(secret, raw))) return json({ ok: false, message: "Signature invalide" }, 401);
-  const ev = JSON.parse(raw);
+  const token = env("CARD_WEBHOOK_TOKEN");
+  const k = new URL(req.url).searchParams.get("k") ?? "";
+  if (!token || !safeEqual(k, token)) return json({ ok: false }, 401);
+  const issuer = getIssuer(); if (!issuer) return json({ ok: false, state: "configuration_requise" }, 503);
+  let ev: any; try { ev = await req.json(); } catch { return json({ ok: false }, 400); }
   const sb = admin();
-  const { data: card } = await sb.from("cards").select("id,user_id").eq("issuer_card_token", ev.card_token).maybeSingle();
-  if (!card) return json({ ok: false, message: "Carte inconnue" }, 404);
-  await sb.from("provider_events").insert({ provider: "card_issuer", event_type: ev.type, reference: ev.event_id ?? null, payload: ev });
-  await sb.from("card_events").insert({ card_id: card.id, event: ev.type, payload: ev });
-  if (ev.type === "card.transaction") {
-    const { error } = await sb.from("card_transactions").insert({ card_id: card.id, user_id: card.user_id, merchant_name: ev.merchant ?? "Inconnu", mcc: ev.mcc ?? null, amount: ev.amount, currency: ev.currency, status: ev.status ?? "autorisee", is_recurring: !!ev.recurring, external_ref: ev.event_id });
-    if (error && !String(error.message).includes("duplicate")) return json({ ok: false, message: error.message }, 500);
-    if (!error) {
-      if ((ev.status ?? "autorisee") === "autorisee") await sb.rpc("card_record_spend", { p_card: card.id, p_ext_ref: ev.event_id, p_amount: ev.amount, p_currency: ev.currency });
-      await sb.rpc("notify", { p_uid: card.user_id, p_type: "card", p_title: "Transaction carte", p_body: `${ev.merchant ?? ""} ${ev.amount} ${ev.currency}` });
+  const eventId = `${ev.id ?? ""}:${ev.event ?? ""}`;
+  const { error: dup } = await sb.from("provider_webhooks").insert({ provider: "card_issuer", event_id: eventId, signature_valid: true, payload: ev });
+  if (dup) return json({ ok: true, replay: true });
+  await sb.from("provider_events").insert({ provider: "card_issuer", event_type: ev.event, reference: ev.reference ?? null, payload: { cardId: ev.cardId, amount: ev.amount, status: ev.status } });
+  let err: string | undefined;
+  try {
+    const cardId = String(ev.cardId ?? "");
+    if (ev.event === "virtualcard.created.complete") {
+      const ref = (await sb.rpc("card_find_pending_issuance", { p_provider_ref: ev.reference ?? null, p_card: cardId, p_amount: Number(ev.amount ?? 0) })).data as string | null;
+      if (!ref) err = "aucune demande correspondante (revue manuelle)";
+      else {
+        await sb.rpc("issuance_set_provider", { p_ref: ref, p_provider_ref: ev.reference ?? null, p_card: cardId });
+        const { data: r } = await sb.from("card_issuance_requests").select("*").eq("reference", ref).single();
+        await completeIssuance(sb, issuer, r, cardId);
+      }
+    } else if (ev.event === "virtualcard.withdrawal.success" || ev.event === "virtualcard.transaction.declined.terminated") {
+      const { data: card } = await sb.from("cards").select("*").eq("issuer_card_token", cardId).maybeSingle();
+      if (card) {
+        const d = await issuer.details(cardId);                                   // vérité = solde et statut réels
+        if (ev.event.endsWith("terminated")) { await sb.from("cards").update({ status: d.status === "active" ? "active" : "fermee" }).eq("id", card.id); await sb.rpc("notify", { p_uid: card.user_id, p_type: "card", p_title: "Carte clôturée par l'émetteur", p_body: "Contactez l'assistance pour récupérer votre solde." }); }
+        await sb.rpc("card_reconcile_balance", { p_card: card.id, p_balance: d.balance });   // ignoré si une opération est en cours
+      }
     }
-  } else if (ev.type === "card.balance") {
-    await sb.rpc("card_set_balance", { p_card: card.id, p_balance: ev.balance });
-  } else if (ev.type === "card.status") {
-    await sb.from("cards").update({ status: ev.status }).eq("id", card.id);
-  }
-  return json({ ok: true });
+  } catch (e) { err = String(e).slice(0, 160); }
+  await sb.from("provider_webhooks").update({ processed: !err }).eq("provider", "card_issuer").eq("event_id", eventId);
+  return json({ ok: !err, note: err }, 200);   // 2xx: la réconciliation (process-pending) reprend le reste
 });

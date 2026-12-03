@@ -1,5 +1,5 @@
 // Couche d'abstraction émetteur de cartes. AUCUNE API d'émetteur n'est inventée ici.
-// Pour brancher un émetteur réel (ex. ZiiroPay): implémentez CardIssuer avec SA documentation officielle
+// Pour brancher un émetteur réel : implémentez CardIssuer avec SA documentation officielle
 // (création, fund, withdraw, statut, plafonds), puis retournez-le dans getIssuer().
 // Règles: un refus explicite du fournisseur => throw new IssuerRejected(msg). Toute autre erreur (timeout, réseau, 5xx)
 // est considérée INCERTAINE: on ne libère pas les fonds, on vérifie le statut avant toute nouvelle tentative.
@@ -23,7 +23,7 @@ export interface CardIssuer {
 export const ISSUER_REQUIRED = ["CARD_ISSUER_API_URL", "CARD_ISSUER_API_KEY", "CARD_ISSUER_WEBHOOK_SECRET"];
 
 export function getIssuer(): CardIssuer | null {
-  // Exemple: if (env("CARD_ISSUER_NAME") === "ziiropay") return new ZiiroPayIssuer(env("CARD_ISSUER_API_URL"), env("CARD_ISSUER_API_KEY"));
+  // Exemple: if (env("CARD_ISSUER_NAME") === "mon-emetteur") return new MonEmetteur(env("CARD_ISSUER_API_URL"), env("CARD_ISSUER_API_KEY"));
   void env;
   return null; // aucun adaptateur installé
 }

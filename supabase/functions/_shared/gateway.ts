@@ -1,0 +1,120 @@
+// Passerelle de paiement (encaissements et décaissements MonCash / NatCash).
+// Le fournisseur n'est jamais nommé dans l'application: URL et identifiants sont des secrets Edge Functions.
+import { env, hmacHex, safeEqual } from "./util.ts";
+
+export const GATEWAY_REQUIRED = ["GATEWAY_BASE_URL", "GATEWAY_CLIENT_ID", "GATEWAY_CLIENT_SECRET"];
+export class GatewayRejected extends Error { code?: string; constructor(m: string, code?: string) { super(m); this.code = code; } }
+
+const base = () => env("GATEWAY_BASE_URL").replace(/\/+$/, "");
+type Resp = { status: number; data: any };
+
+async function call(method: "GET" | "POST", path: string, body?: unknown, bearer?: string): Promise<Resp> {
+  const r = await fetch(`${base()}/${path}`, {
+    method, signal: AbortSignal.timeout(25000),
+    headers: { "Content-Type": "application/json", Accept: "application/json", ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await r.json().catch(() => ({}));
+  return { status: r.status, data };
+}
+
+export const normalizePhone = (p: string) => {
+  const d = String(p ?? "").replace(/\D/g, "");
+  if (d.length === 8) return "509" + d;
+  return d;
+};
+export const MIN_DEPOSIT_HTG = 20;
+
+// ===== ENCAISSEMENT =====
+export async function createPayment(p: { reference: string; amount: number; method: "moncash" | "natcash"; phone?: string }) {
+  if (p.amount < MIN_DEPOSIT_HTG) throw new GatewayRejected(`Montant minimum: ${MIN_DEPOSIT_HTG} HTG`);
+  const ussd = !!p.phone;
+  const body: Record<string, unknown> = { client_id: env("GATEWAY_CLIENT_ID"), refference_id: p.reference, montant: p.amount, payment_method: ussd ? `${p.method}_ussd` : p.method };
+  if (ussd) body.phone_number = normalizePhone(p.phone!);
+  const r = await call("POST", "api/paiement-marchand", body);
+  if (r.status === 200 && r.data?.status === true) return { url: (r.data.url as string | null) ?? null, transactionId: String(r.data.transaction_id) };
+  if ([400, 404, 405].includes(r.status)) throw new GatewayRejected("Demande refusée", String(r.status));
+  throw new Error(`GATEWAY_UNCERTAIN_${r.status}`);       // 429 / 503 / autre: incertain
+}
+
+export interface PaymentState { confirmed: boolean; amount: number; transactionId: string; reference: string }
+/** null = transaction introuvable. */
+export async function verifyPayment(q: { reference?: string; transactionId?: string }): Promise<PaymentState | null> {
+  const body: Record<string, unknown> = { client_id: env("GATEWAY_CLIENT_ID") };
+  if (q.transactionId) body.transaction_id = q.transactionId; else body.refference_id = q.reference;
+  const r = await call("POST", "api/paiement-verify", body);
+  if (r.status === 404 || (r.status === 200 && r.data?.status === false)) return null;
+  if (r.status !== 200) throw new Error(`GATEWAY_UNCERTAIN_${r.status}`);
+  return { confirmed: String(r.data.trans_status).toLowerCase() === "ok", amount: Number(r.data.montant), transactionId: String(r.data.transaction_id), reference: String(r.data.refference_id ?? q.reference ?? "") };
+}
+
+// Signature des webhooks: en-tête X-Webhook-Signature = "sha256=" + HMAC-SHA256(corps brut, client_secret)
+export async function webhookSignatureOk(raw: string, header: string | null) {
+  const secret = env("GATEWAY_CLIENT_SECRET");
+  if (!secret || !header) return false;
+  return safeEqual(header.trim().toLowerCase(), "sha256=" + (await hmacHex(secret, raw)));
+}
+
+// ===== DÉCAISSEMENT (3 étapes + signature) =====
+async function auth(): Promise<string> {
+  const r = await call("POST", "api/auth/marchand", { client_id: env("GATEWAY_CLIENT_ID"), client_secret: env("GATEWAY_CLIENT_SECRET") });
+  if (r.status === 200 && r.data?.token) return r.data.token as string;
+  throw new Error(`GATEWAY_AUTH_${r.status}`);
+}
+export async function availableBalance(token?: string): Promise<number> {
+  const t = token ?? await auth();
+  const r = await call("GET", "api/marchand/balance", undefined, t);
+  if (r.status !== 200) throw new Error(`GATEWAY_BALANCE_${r.status}`);
+  return Number(r.data?.data?.available_balance ?? 0);
+}
+export type PayoutOutcome =
+  | { state: "confirmed"; providerRef: string; providerFee?: number }
+  | { state: "failed"; message: string }
+  | { state: "pending"; message: string }       // exécuté ou possiblement exécuté: ne PAS libérer les fonds
+  | { state: "retry"; message: string };         // rien n'a été exécuté: réessayer plus tard
+
+function mapWithdrawStatus(s: string, ref: string, fee?: number): PayoutOutcome {
+  const v = String(s).toLowerCase();
+  if (v === "success") return { state: "confirmed", providerRef: ref, providerFee: fee };
+  if (v === "failed" || v.startsWith("rembours")) return { state: "failed", message: "Retrait non abouti" };
+  return { state: "pending", message: "Retrait en cours de traitement" };
+}
+export async function verifyWithdrawal(token: string, reference: string): Promise<PayoutOutcome | null> {
+  const r = await call("POST", "api/withdraw/marchand/verify", { reference }, token);
+  if (r.status === 404) return null;
+  if (r.status !== 200) throw new Error(`GATEWAY_UNCERTAIN_${r.status}`);
+  return mapWithdrawStatus(r.data?.data?.status, String(r.data?.data?.transaction_id ?? ""), undefined);
+}
+
+export async function runPayout(w: { reference: string; amount: number; method: "moncash" | "natcash"; phone: string }): Promise<PayoutOutcome> {
+  let token: string;
+  try { token = await auth(); } catch { return { state: "retry", message: "Service momentanément indisponible" }; }
+  // 1) La référence existe-t-elle déjà ? (reprise après timeout, aucun doublon possible)
+  try { const ex = await verifyWithdrawal(token, w.reference); if (ex) return ex; } catch { return { state: "retry", message: "Vérification impossible pour le moment" }; }
+  // 2) Trésorerie suffisante ? (marge pour les frais du prestataire)
+  try {
+    const margin = Number(env("GATEWAY_PAYOUT_MARGIN_PCT") || "5") / 100;
+    if (await availableBalance(token) < w.amount * (1 + margin)) return { state: "retry", message: "Liquidités du service insuffisantes pour le moment" };
+  } catch { return { state: "retry", message: "Service momentanément indisponible" }; }
+  // 3) Jeton signé puis exécution
+  const recipient = normalizePhone(w.phone);
+  const ts = Math.floor(Date.now() / 1000);
+  const sig = await hmacHex(env("GATEWAY_CLIENT_SECRET"), [w.amount, w.method, recipient, w.reference, ts].join("|"));
+  const body = { amount: w.amount, method: w.method, recipient, reference: w.reference };
+  try {
+    const t2 = await call("POST", "api/auth/marchand/withdrawal-token", { ...body, timestamp: ts, withdrawal_signature: sig }, token);
+    if (t2.status !== 200 || !t2.data?.withdrawal_token) return { state: "retry", message: "Autorisation de retrait refusée, nouvelle tentative plus tard" };
+    const r = await call("POST", "api/withdraw/marchand", body, t2.data.withdrawal_token);
+    const code = String(r.data?.error_code ?? "");
+    if (r.status === 200 && r.data?.success) return { state: "confirmed", providerRef: String(r.data.data?.transaction_id ?? ""), providerFee: Number(r.data.data?.fee ?? 0) };
+    if (r.status === 429 || code === "WITHDRAWAL_COOLDOWN") return { state: "retry", message: "File d'attente: traitement dans quelques minutes" };
+    if (code === "INSUFFICIENT_BALANCE" || code === "METHOD_NOT_CONFIGURED" || code === "TOKEN_ALREADY_USED" || r.status === 401) return { state: "retry", message: "Service momentanément indisponible" };
+    if (r.status === 409 || code === "DUPLICATE_REFERENCE") { const ex = await verifyWithdrawal(token, w.reference); return ex ?? { state: "pending", message: "Vérification en cours" }; }
+    if (r.status === 400 && (code === "API_TRANSFER_FAILED" || r.data?.data?.status === "failed")) return { state: "failed", message: "Numéro invalide ou transfert refusé" };
+    return { state: "pending", message: "Résultat en cours de vérification" };
+  } catch {
+    // incertain: on contrôle par référence, sinon on laisse en traitement (fonds réservés)
+    try { const ex = await verifyWithdrawal(token, w.reference); if (ex) return ex; } catch { /* ignore */ }
+    return { state: "pending", message: "Résultat en cours de vérification" };
+  }
+}

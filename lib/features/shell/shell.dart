@@ -13,6 +13,8 @@ import '../../shared/ui.dart';
 import '../cards/cards_screen.dart';
 import '../account/account_screens.dart';
 
+bool _returnHandled = false;
+
 class ShellScreen extends ConsumerStatefulWidget {
   const ShellScreen({super.key});
   @override
@@ -32,6 +34,16 @@ class _ShellState extends ConsumerState<ShellScreen> with WidgetsBindingObserver
       ..onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'notifications', callback: (_) { ref.invalidate(notifsP); })
       ..onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'ledger_accounts', callback: (_) { ref.invalidate(balancesP); ref.invalidate(txP); })
       ..subscribe();
+    final ret = Uri.base.queryParameters['refference_id'];
+    if (ret != null && ret.isNotEmpty && !_returnHandled) {
+      _returnHandled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        try {
+          final r = await callFn('verify-provider-transaction', {'reference': ret});
+          if (mounted) { context.toast(r['status'] == 'confirmee' ? 'Paiement confirmé: votre solde a été crédité.' : 'Paiement en cours de vérification. Votre solde sera crédité automatiquement.'); refreshAll(ref); }
+        } catch (_) {}
+      });
+    }
     if (bioOn) { locked = true; WidgetsBinding.instance.addPostFrameCallback((_) => _unlock()); }
   }
 

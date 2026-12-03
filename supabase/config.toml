@@ -1,9 +1,11 @@
 project_id = "katkob"
 
-# Webhooks et API publique: authentifiés par signature HMAC / clé API (pas de JWT utilisateur)
-[functions.mobile-money-webhook]
+# Webhooks, API publique et tâches planifiées: authentifiés par signature HMAC / clé API / secret (pas de JWT utilisateur)
+[functions.gateway-webhook]
 verify_jwt = false
 [functions.card-issuer-webhook]
 verify_jwt = false
 [functions.business-api]
+verify_jwt = false
+[functions.process-pending]
 verify_jwt = false

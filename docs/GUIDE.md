@@ -35,7 +35,7 @@ Les secrets des prestataires se saisissent dans **Edge Functions → Secrets** (
 | Inscription, wallet, ledger, transferts, demandes de paiement, split, épargne, cashback, fidélité, parrainage, entreprises, support, admin | Opérationnel (100 % base de données) | — |
 | MonCash / NatCash dépôt | Configuration requise | Secrets `GATEWAY_*` (voir guide privé) → Admin › Prestataires › moncash / natcash = ON |
 | MonCash / NatCash retrait | Configuration requise | + `GATEWAY_PAYOUT_ENABLED=true` |
-| Cartes Visa/Mastercard | Configuration requise | Contrat émetteur; implémenter `supabase/functions/_shared/issuer.ts` |
+| Cartes virtuelles USD | Configuration requise | Secrets `ISSUER_*` + `CARD_WEBHOOK_TOKEN` (voir guide privé) → Admin › Prestataires › cards = ON |
 | KYC automatique | Configuration requise | Le KYC manuel (revue admin) fonctionne déjà |
 | Recharges, factures, produits numériques | Configuration requise | Contrat fournisseur; adapter `service-order` puis `SERVICE_ADAPTER_READY=true` |
 | SMS / Push | Configuration requise | Fournisseurs à choisir |
@@ -74,3 +74,11 @@ Ensuite, dans l'application › Profil › Administration › **Cartes & Taux**:
 - Secrets Edge Functions: `GATEWAY_BASE_URL`, `GATEWAY_CLIENT_ID`, `GATEWAY_CLIENT_SECRET`, `GATEWAY_PAYOUT_ENABLED`, `CRON_SECRET`.
 - GitHub Secrets: `CRON_SECRET` (même valeur) — le workflow « Réconciliation des paiements » appelle `process-pending` toutes les 5 minutes.
 - Les noms des prestataires ne figurent ni dans l'application, ni dans la base, ni dans ce dépôt. Les détails de configuration se trouvent dans le guide privé (à ne PAS publier).
+
+---
+## Mise à jour 4 — Cartes virtuelles USD (émetteur intégré)
+- Exécuter `supabase/migrations/012_card_provider_integration.sql` (après 010 et 011).
+- Fonctions Edge à redéployer: `card-action`, `card-issuer-webhook`, `process-pending` + `_shared` (issuer.ts, cardflow.ts).
+- Secrets Edge Functions: `ISSUER_BASE_URL`, `ISSUER_PUBLIC_KEY`, `ISSUER_MODE` (`sandbox` pour tester, `live` en production), `CARD_WEBHOOK_TOKEN`.
+- Une seule carte est proposée: virtuelle, USD (marque renvoyée par l'émetteur). Les plafonds et contrôles par canal ne sont pas disponibles et ne sont pas affichés.
+- Parcours: KYC KATKOB approuvé → dossier carte (formulaire dans « Nouvelle carte ») → approbation → paiement depuis le portefeuille USD → carte créée avec sa recharge initiale confirmée d'après le solde réel.

@@ -3,14 +3,17 @@
 import { admin, json, env } from "../_shared/util.ts";
 import * as gw from "../_shared/gateway.ts";
 import { reconcileDeposit, applyOutcome } from "../_shared/payments.ts";
+import { getIssuer } from "../_shared/issuer.ts";
+import { processIssuance, refreshCardKyc, reconcileTransfer } from "../_shared/cardflow.ts";
 
 Deno.serve(async (req) => {
   const secret = env("CRON_SECRET");
   if (!secret || req.headers.get("x-cron-secret") !== secret) return json({ ok: false }, 401);
-  if (gw.GATEWAY_REQUIRED.some((k) => !env(k))) return json({ ok: false, state: "configuration_requise" }, 503);
   const sb = admin();
-  const out = { deposits_checked: 0, deposits_confirmed: 0, deposits_expired: 0, withdrawals_checked: 0, withdrawals_settled: 0, executed: 0 };
+  const gwOk = !gw.GATEWAY_REQUIRED.some((k) => !env(k));
+  const out = { cards_kyc: 0, issuances: 0, transfers: 0, balances: 0, deposits_checked: 0, deposits_confirmed: 0, deposits_expired: 0, withdrawals_checked: 0, withdrawals_settled: 0, executed: 0 };
 
+  if (gwOk) {
   const cutoff = new Date(Date.now() - 45_000).toISOString();
   const { data: deps } = await sb.from("deposit_requests").select("*").in("status", ["en_attente", "en_traitement", "initiee"]).lt("created_at", cutoff).order("created_at").limit(60);
   for (const d of deps ?? []) {
@@ -31,6 +34,21 @@ Deno.serve(async (req) => {
     if (w.status === "en_attente") executedOne = true;
     if (o.state !== "retry") { await applyOutcome(sb, w.reference, o); out.withdrawals_settled++; }
     if (o.state === "confirmed" || o.state === "failed") out.executed++;
+  }
+  }
+
+  const issuer = getIssuer();
+  if (issuer) {
+    try {
+      const { data: ks } = await sb.from("card_kyc_profiles").select("user_id").eq("provider_status", "en_cours").limit(20);
+      for (const k of ks ?? []) { try { await refreshCardKyc(sb, issuer, k.user_id); out.cards_kyc++; } catch { /* prochain passage */ } }
+      const { data: rs } = await sb.from("card_issuance_requests").select("reference").in("status", ["paiement_reserve", "creation_en_cours", "creee", "financement_en_cours"]).order("created_at").limit(10);
+      for (const r of rs ?? []) { try { await processIssuance(sb, issuer, r.reference); out.issuances++; } catch { /* idem */ } }
+      const { data: ts } = await sb.from("card_transfers").select("*").in("status", ["en_attente", "en_traitement"]).lt("created_at", new Date(Date.now() - 30_000).toISOString()).limit(20);
+      for (const t of ts ?? []) { try { await reconcileTransfer(sb, issuer, t); out.transfers++; } catch { /* idem */ } }
+      const { data: cs } = await sb.from("cards").select("id,issuer_card_token").eq("status", "active").not("issuer_card_token", "is", null).order("balance_synced_at", { ascending: true, nullsFirst: true }).limit(15);
+      for (const c of cs ?? []) { try { const d = await issuer.details(c.issuer_card_token); await sb.rpc("card_reconcile_balance", { p_card: c.id, p_balance: d.balance }); out.balances++; } catch { /* idem */ } }
+    } catch { /* ne bloque pas la tâche */ }
   }
   return json({ ok: true, ...out });
 });

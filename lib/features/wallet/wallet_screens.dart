@@ -147,8 +147,9 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
   M? quote;
   String? quoteErr;
   bool busy = false;
+  bool ussd = false;
   String? lastRef, info;
-  static const names = {'moncash': 'MonCash', 'natcash': 'NatCash', 'plopplop': 'Plop Plop'};
+  static const names = {'moncash': 'MonCash', 'natcash': 'NatCash'};
   Future<void> doQuote() async {
     final a = num.tryParse(amount.text);
     if (a == null || a <= 0) { setState(() { quote = null; quoteErr = null; }); return; }
@@ -163,12 +164,14 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
     setState(() { busy = true; info = null; });
     try {
       final r = await callFn(widget.deposit ? 'request-deposit' : 'request-withdrawal', widget.deposit
-          ? {'provider': provider, 'amount': a, 'currency': 'HTG', 'phone': phone.text.trim(), 'target_currency': wallet}
+          ? {'provider': provider, 'amount': a, 'currency': 'HTG', 'phone': phone.text.trim(), 'target_currency': wallet, 'ussd': ussd}
           : {'provider': provider, 'amount': a, 'currency': 'HTG', 'phone': phone.text.trim(), 'source_currency': wallet});
       if (r['ok'] == true) {
         lastRef = s(r['reference']);
         info = widget.deposit ? 'Demande créée. Terminez le paiement chez le prestataire puis touchez « Vérifier ».' : (s(r['message']).isEmpty ? 'Retrait confirmé.' : s(r['message']));
+        if (widget.deposit && r['ussd'] == true) info = 'Une invite de paiement a été envoyée sur votre téléphone. Validez-la, puis touchez « Vérifier le paiement ».';
         if (widget.deposit && s(r['payment_url']).isNotEmpty) await openUrl(s(r['payment_url']));
+        if (s(r['message']).isNotEmpty) info = s(r['message']);
         refreshAll(ref);
       } else {
         info = s(r['message']);
@@ -202,7 +205,12 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
       Chips(const ['HTG', 'USD'], wallet, (v) { setState(() => wallet = v); doQuote(); }),
       const SizedBox(height: 12),
       KField(amount, dep ? 'Montant payé (HTG)' : 'Montant à recevoir (HTG)', type: const TextInputType.numberWithOptions(decimal: true), icon: Icons.payments_outlined, onChanged: (_) => doQuote()),
-      KField(phone, dep ? 'Numéro ${names[provider]} (facultatif)' : 'Numéro ${names[provider]} du bénéficiaire', type: TextInputType.phone, icon: Icons.phone_outlined),
+      if (dep) ...[
+        Text('Mode de paiement', style: TextStyle(color: p.muted, fontSize: 12)), const SizedBox(height: 6),
+        Chips(const ['page', 'ussd'], ussd ? 'ussd' : 'page', (v) => setState(() => ussd = v == 'ussd'), labelOf: (v) => v == 'page' ? 'Page de paiement' : 'Invite sur mon téléphone'),
+        const SizedBox(height: 12),
+      ],
+      KField(phone, dep ? (ussd ? 'Numéro ${names[provider]} (509XXXXXXXX)' : 'Numéro ${names[provider]} (facultatif)') : 'Numéro ${names[provider]} du bénéficiaire (509XXXXXXXX)', type: TextInputType.phone, icon: Icons.phone_outlined),
       KCard(child: Column(children: [
         if (quoteErr != null) Text(quoteErr!, style: TextStyle(color: p.negative)),
         if (q != null) ...[

@@ -125,7 +125,7 @@ class _Ops extends ConsumerWidget {
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Section(title), if (rows.isEmpty) Text('Aucune opération en attente.', style: TextStyle(color: p.muted)), for (final r in rows) ListTile(dense: true, contentPadding: EdgeInsets.zero, title: Text('${r['reference']} · ${money(r['amount'], s(r['currency']))}', style: TextStyle(color: p.text)), subtitle: Text('${r['provider']} · ${r['status']} · ${shortDate(r['created_at'])}', style: TextStyle(color: p.muted, fontSize: 12)))]);
       }
       return ListView(padding: const EdgeInsets.all(16), children: [
-        KButton('Rapprocher les dépôts MonCash', icon: Icons.sync, secondary: true, onPressed: () => guard(context, () async { final r = await callFn('verify-provider-transaction', {'all': true}); if (context.mounted) context.toast(r['ok'] == true ? '${r['checked']} vérifié(s), ${r['confirmed']} confirmé(s)' : s(r['message'])); ref.invalidate(_opsP); })),
+        KButton('Rapprocher les dépôts en attente', icon: Icons.sync, secondary: true, onPressed: () => guard(context, () async { final r = await callFn('verify-provider-transaction', {'all': true}); if (context.mounted) context.toast(r['ok'] == true ? '${r['checked']} vérifié(s), ${r['confirmed']} confirmé(s)' : s(r['message'])); ref.invalidate(_opsP); })),
         list('Dépôts', 'deposits'), list('Retraits', 'withdrawals'), list('Services', 'orders'),
         const Section('Remboursement'),
         Text('Un remboursement crée des écritures compensatoires; aucune écriture n\'est modifiée.', style: TextStyle(color: p.muted, fontSize: 12)),
@@ -255,7 +255,7 @@ class _CardsAdmin extends ConsumerWidget {
       ])),
       const Section('Taux de change HTG / USD par canal'),
       Text('1 USD = X HTG. Dépôt: crédit = HTG payés ÷ taux. Retrait: débit = HTG versés ÷ taux.', style: TextStyle(color: p.muted, fontSize: 12)),
-      for (final ch in const ['moncash', 'natcash', 'plopplop']) Padding(padding: const EdgeInsets.only(top: 8), child: KCard(child: Row(children: [
+      for (final ch in const ['moncash', 'natcash']) Padding(padding: const EdgeInsets.only(top: 8), child: KCard(child: Row(children: [
         Expanded(child: Text(ch, style: TextStyle(color: p.text, fontWeight: FontWeight.w700))),
         TextButton(onPressed: () => editFx(ch, 'deposit', rateOf(ch, 'deposit')), child: Text('Dépôt: ${rateOf(ch, 'deposit') ?? 'non défini'}')),
         TextButton(onPressed: () => editFx(ch, 'withdrawal', rateOf(ch, 'withdrawal')), child: Text('Retrait: ${rateOf(ch, 'withdrawal') ?? 'non défini'}')),

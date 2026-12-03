@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/api.dart';
@@ -38,6 +40,19 @@ class _CardsState extends ConsumerState<CardsTab> {
     if (!ok || !mounted) return;
     await act({'action': action, 'card_id': card['id'], 'amount': a, 'idem': newIdem()});
   }
+  Future<void> reveal(M card) async {
+    if (!await confirmDialog(context, 'Afficher les détails', 'Le numéro, la date d\'expiration et le CVV s\'afficheront pendant 45 secondes. Assurez-vous que personne ne regarde votre écran.') || !mounted) return;
+    setState(() { busy = true; info = null; });
+    try {
+      final r = await callFn('card-action', {'action': 'reveal', 'card_id': card['id']});
+      if (r['ok'] != true) { info = s(r['message']); }
+      else if (mounted) {
+        final num_ = s(r['number']).replaceAllMapped(RegExp(r'.{1,4}'), (m) => '${m[0]} ').trim();
+        await showDialog(context: context, builder: (_) => _RevealDialog(number: num_, cvv: s(r['cvv']), expiry: s(r['expiry']), holder: s(r['holder'])));
+      }
+    } catch (e) { info = errMsg(e); }
+    if (mounted) setState(() => busy = false);
+  }
   @override
   Widget build(BuildContext context) {
     final p = ref.watch(paletteProvider);
@@ -64,8 +79,6 @@ class _CardsState extends ConsumerState<CardsTab> {
         final txs = ref.watch(cardTxP).valueOrNull?.where((t) => t['card_id'] == c['id']).toList() ?? [];
         final now = DateTime.now();
         final month = txs.where((t) { final d = DateTime.tryParse('${t['occurred_at']}')?.toLocal(); return d != null && d.month == now.month && d.year == now.year && t['status'] == 'autorisee'; }).fold<num>(0, (a, t) => a + n(t['amount']));
-        final ctl = (c['controls'] as Map?) ?? {};
-        final limit = n(c['monthly_limit']);
         final holder = s(prof?['full_name']).toUpperCase();
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(height: 232, child: PageView(controller: PageController(viewportFraction: .96), onPageChanged: (i) => setState(() => idx = i), children: [
@@ -82,21 +95,16 @@ class _CardsState extends ConsumerState<CardsTab> {
             _Ctl(Icons.add_card, 'Recharger', c['status'] == 'active' && !busy ? () => money_('fund', c) : null),
             _Ctl(Icons.account_balance_wallet_outlined, 'Retirer', !busy ? () => money_('withdraw', c) : null),
             _Ctl(Icons.ac_unit, c['status'] == 'suspendue' ? 'Dégeler' : 'Geler', busy ? null : () => act({'action': c['status'] == 'suspendue' ? 'unfreeze' : 'freeze', 'card_id': c['id']})),
-            _Ctl(Icons.speed, 'Plafonds', busy ? null : () async { final v = await promptDialog(context, 'Plafond mensuel ($cur)', type: TextInputType.number); if (v != null && v.isNotEmpty) act({'action': 'limits', 'card_id': c['id'], 'monthly': num.tryParse(v)}); }),
+            _Ctl(Icons.visibility_outlined, 'Détails', busy ? null : () => reveal(c)),
           ]),
           if (info != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(info!, style: TextStyle(color: p.text))),
           const SizedBox(height: 14),
-          KCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Utilisation ce mois-ci', style: TextStyle(color: p.muted)), const SizedBox(height: 6),
-            Text('${money(month, cur)}${limit > 0 ? ' / ${money(limit, cur)}' : ''}', style: TextStyle(color: p.text, fontSize: 20, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 8), ClipRRect(borderRadius: BorderRadius.circular(8), child: LinearProgressIndicator(value: limit > 0 ? c01(month / limit) : 0, minHeight: 10, backgroundColor: p.surface2, color: p.primary)),
+          KCard(child: Row(children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('Dépensé ce mois-ci', style: TextStyle(color: p.muted)), const SizedBox(height: 4), Text(money(month, cur), style: TextStyle(color: p.text, fontSize: 20, fontWeight: FontWeight.w800))])),
+            TextButton.icon(onPressed: busy ? null : () async { await act({'action': 'sync', 'card_id': c['id']}); await act({'action': 'history', 'card_id': c['id']}); ref.invalidate(cardTxP); }, icon: const Icon(Icons.sync, size: 18), label: const Text('Actualiser')),
           ])),
-          const SizedBox(height: 12),
-          KCard(child: Column(children: [
-            for (final e in const [('online', 'Paiements en ligne', Icons.language), ('atm', 'Retraits DAB', Icons.local_atm), ('contactless', 'Sans contact', Icons.contactless_outlined)])
-              SwitchListTile(contentPadding: EdgeInsets.zero, secondary: Icon(e.$3, color: p.muted), title: Text(e.$2, style: TextStyle(color: p.text)), value: ctl[e.$1] != false,
-                  onChanged: busy ? null : (v) => act({'action': 'controls', 'card_id': c['id'], 'controls': {...ctl, e.$1: v}})),
-          ])),
+          const SizedBox(height: 8),
+          Text('Plafonds et contrôles par canal: non disponibles pour ce type de carte. Utilisez « Geler » pour bloquer temporairement la carte.', style: TextStyle(color: p.muted, fontSize: 11)),
           Section('Mouvements Wallet ↔ Carte'),
           asyncBody(ref.watch(cardTransfersP), (rows) => rows.isEmpty ? Text(L.t('empty'), style: TextStyle(color: p.muted)) : Column(children: [
             for (final t in rows.where((t) => t['card_id'] == c['id']).take(8)) ListTile(dense: true, contentPadding: EdgeInsets.zero,
@@ -155,4 +163,29 @@ class _Ctl extends ConsumerWidget {
     final p = ref.watch(paletteProvider);
     return InkWell(onTap: onTap, child: SizedBox(width: 74, child: Column(children: [CircleAvatar(radius: 26, backgroundColor: p.primary.withAlpha(onTap == null ? 60 : 255), child: Icon(icon, color: p.onPrimary)), const SizedBox(height: 6), Text(label, style: TextStyle(color: p.text, fontSize: 11))])));
   }
+}
+
+// Détails sensibles: affichés temporairement, jamais stockés
+class _RevealDialog extends StatefulWidget {
+  final String number, cvv, expiry, holder;
+  const _RevealDialog({required this.number, required this.cvv, required this.expiry, required this.holder});
+  @override
+  State<_RevealDialog> createState() => _RevealState();
+}
+class _RevealState extends State<_RevealDialog> {
+  Timer? t;
+  @override
+  void initState() { super.initState(); t = Timer(const Duration(seconds: 45), () { if (mounted) Navigator.of(context).pop(); }); }
+  @override
+  void dispose() { t?.cancel(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Détails de la carte'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SelectableText(widget.number, style: const TextStyle(fontSize: 20, letterSpacing: 1.5, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8), Text('Titulaire: ${widget.holder}'), Text('Expiration: ${widget.expiry}'), Text('CVV: ${widget.cvv}'),
+          const SizedBox(height: 10), const Text('Fermeture automatique dans 45 s.', style: TextStyle(fontSize: 11)),
+        ]),
+        actions: [TextButton(onPressed: () => Clipboard.setData(ClipboardData(text: widget.number.replaceAll(' ', ''))), child: const Text('Copier le numéro')), FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Fermer'))],
+      );
 }

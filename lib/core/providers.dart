@@ -27,7 +27,15 @@ final currencyProvider = StateProvider<String>((_) => 'HTG');
 
 String? get uid => sb.auth.currentUser?.id;
 
-final profileP = FutureProvider.autoDispose<M>((ref) async => await sb.from('profiles').select().eq('id', uid!).single());
+final profileP = FutureProvider.autoDispose<M>((ref) async {
+  var r = await sb.from('profiles').select().eq('id', uid!).maybeSingle();
+  if (r == null) {   // compte créé avant l'installation de la base: le profil est recréé automatiquement
+    await rpc('ensure_profile');
+    r = await sb.from('profiles').select().eq('id', uid!).maybeSingle();
+  }
+  if (r == null) throw 'Profil introuvable. Contactez l\'assistance.';
+  return r;
+});
 final rolesP = FutureProvider.autoDispose<List<String>>((ref) async {
   final r = await sb.from('user_roles').select('role').eq('user_id', uid!);
   return r.map((e) => '${e['role']}').toList();

@@ -145,14 +145,17 @@ class _Fees extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = ref.watch(paletteProvider);
     return ListView(padding: const EdgeInsets.all(16), children: [
+      KCard(child: Row(children: [Expanded(child: Text('Date de lancement: ${longDate(ref.watch(feePhaseP).valueOrNull?['launch_date'])} · fin de la phase de lancement: ${longDate(ref.watch(feePhaseP).valueOrNull?['launch_end'])}', style: TextStyle(color: p.text, fontSize: 12.5))),
+        TextButton(onPressed: () async { final d = await promptDialog(context, 'Date de lancement (AAAA-MM-JJ)', hint: '2026-12-15'); if (d == null || d.isEmpty || !context.mounted) return; final reason = await promptDialog(context, 'Justification'); if (reason == null || reason.isEmpty || !context.mounted) return; await guard(context, () async { await rpc('admin_set_launch_date', {'p_date': d, 'p_reason': reason}); ref.invalidate(feePhaseP); }, ok: 'Date enregistrée'); }, child: const Text('Modifier'))])),
+      const SizedBox(height: 8),
       Text('Chaque modification crée une nouvelle version et n\'est pas rétroactive. Les valeurs initiales sont des valeurs de départ à faire valider.', style: TextStyle(color: p.muted, fontSize: 12)),
       asyncBody(ref.watch(_feesP), (rows) => Column(children: [
         for (final f in rows) Padding(padding: const EdgeInsets.only(top: 8), child: KCard(child: Row(children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${f['tx_type']} ${f['currency'] ?? '(toutes devises)'}', style: TextStyle(color: p.text, fontWeight: FontWeight.w700)), Text('${f['percent']}% + ${f['fixed']} · min ${f['min_fee']} · v${f['version']}', style: TextStyle(color: p.muted, fontSize: 12))])),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${f['tx_type']} ${f['currency'] ?? '(toutes devises)'}${f['phase'] == null ? '' : f['phase'] == 'launch' ? ' · phase de lancement' : ' · tarif normal'}', style: TextStyle(color: p.text, fontWeight: FontWeight.w700)), Text('${f['percent']}% + ${f['fixed']} · min ${f['min_fee']} · v${f['version']}', style: TextStyle(color: p.muted, fontSize: 12))])),
           TextButton(onPressed: () async {
             final pct = await promptDialog(context, 'Nouveau pourcentage pour ${f['tx_type']}', type: TextInputType.number); if (pct == null || pct.isEmpty || !context.mounted) return;
             final reason = await promptDialog(context, 'Justification'); if (reason == null || reason.isEmpty || !context.mounted) return;
-            await guard(context, () async { await rpc('admin_set_fee', {'p_type': f['tx_type'], 'p_currency': f['currency'], 'p_percent': num.parse(pct), 'p_fixed': f['fixed'], 'p_min': f['min_fee'], 'p_max': f['max_fee'], 'p_reason': reason}); ref.invalidate(_feesP); }, ok: 'Nouvelle version enregistrée');
+            await guard(context, () async { await rpc('admin_set_fee', {'p_type': f['tx_type'], 'p_currency': f['currency'], 'p_percent': num.parse(pct), 'p_fixed': f['fixed'], 'p_min': f['min_fee'], 'p_max': f['max_fee'], 'p_reason': reason, 'p_phase': f['phase']}); ref.invalidate(_feesP); }, ok: 'Nouvelle version enregistrée');
           }, child: const Text('Modifier')),
         ]))),
       ])),

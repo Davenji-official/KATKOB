@@ -5,6 +5,7 @@ import '../../core/api.dart';
 import '../../core/i18n.dart';
 import '../../core/providers.dart';
 import '../../shared/brand.dart';
+import '../../shared/phase.dart';
 import '../../shared/ui.dart';
 
 // ---------- Historique (design 1: mois en pastilles) ----------
@@ -211,6 +212,7 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
         const SizedBox(height: 12),
       ],
       KField(phone, dep ? (ussd ? 'Numéro ${names[provider]} (509XXXXXXXX)' : 'Numéro ${names[provider]} (facultatif)') : 'Numéro ${names[provider]} du bénéficiaire (509XXXXXXXX)', type: TextInputType.phone, icon: Icons.phone_outlined),
+      if (!dep) const FeePhaseNote(),
       KCard(child: Column(children: [
         if (quoteErr != null) Text(quoteErr!, style: TextStyle(color: p.negative)),
         if (q != null) ...[

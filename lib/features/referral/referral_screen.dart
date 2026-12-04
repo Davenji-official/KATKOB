@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api.dart';
 import '../../core/i18n.dart';
 import '../../core/providers.dart';
+import '../../shared/brand.dart';
 import '../../shared/charts.dart';
 import '../../shared/ui.dart';
 
@@ -61,11 +62,51 @@ class ReferralScreen extends ConsumerWidget {
         asyncBody(ref.watch(commissionsP), (rows) => rows.isEmpty ? Text(L.t('empty'), style: TextStyle(color: p.muted)) : Column(children: [
           for (final c in rows) ListTile(dense: true, contentPadding: EdgeInsets.zero, title: Text('Niveau ${c['level']} · ${money(c['amount'], s(c['currency']))}', style: TextStyle(color: p.text)), subtitle: Text('${c['status']} · taux ${(n(c['rate']) * 100).toStringAsFixed(1)}% · ${shortDate(c['created_at'])}', style: TextStyle(color: p.muted, fontSize: 12))),
         ])),
+        const Section('Mon réseau'),
+        const _Network(),
         const Section('Comment ça marche'),
-        Text('Phase de lancement (6 premiers mois): ${(n((rules as Map?)?['launch']?['l1']) * 100).toStringAsFixed(0)}% des frais éligibles pour le parrain direct. '
+        Text('Phase de lancement (jusqu\'au ${longDate(ref.watch(feePhaseP).valueOrNull?['launch_end'])}): ${(n((rules as Map?)?['launch']?['l1']) * 100).toStringAsFixed(0)}% des frais éligibles pour le parrain direct. '
             'Ensuite: ${(n((rules)?['normal']?['l1']) * 100).toStringAsFixed(0)}% / ${(n((rules)?['normal']?['l2']) * 100).toStringAsFixed(0)}% / ${(n((rules)?['normal']?['l3']) * 100).toStringAsFixed(0)}% sur 3 niveaux (Elite: ${(n((rules)?['normal']?['l1_elite']) * 100).toStringAsFixed(0)}% au niveau 1). '
             'Aucune commission sur le simple recrutement, ni sur une opération échouée, annulée ou remboursée.', style: TextStyle(color: p.muted, fontSize: 12, height: 1.4)),
       ]));
     }));
+  }
+}
+
+// Filleuls par niveau (seuls les niveaux qui rapportent une commission sont visibles)
+class _Network extends ConsumerStatefulWidget {
+  const _Network();
+  @override
+  ConsumerState<_Network> createState() => _NetworkState();
+}
+class _NetworkState extends ConsumerState<_Network> {
+  int level = 1;
+  @override
+  Widget build(BuildContext context) {
+    final p = ref.watch(paletteProvider);
+    return asyncBody(ref.watch(networkP), (d) {
+      final maxL = n(d['max_level']).toInt();
+      final all = (d['members'] as List).cast<Map>();
+      final lvl = level > maxL ? 1 : level;
+      final list = all.where((m) => n(m['level']).toInt() == lvl).toList();
+      final active = list.where((m) => m['active'] == true).length;
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Chips([for (var i = 1; i <= maxL; i++) '$i'], '$lvl', (v) => setState(() => level = int.parse(v)), labelOf: (v) => 'Niveau $v'),
+        if (maxL == 1) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Pendant la phase de lancement, seul le niveau 1 rapporte une commission. Les niveaux 2 et 3 s\'ouvrent ensuite.', style: TextStyle(color: p.muted, fontSize: 12))),
+        const SizedBox(height: 10),
+        Text('${list.length} membre(s) · $active actif(s) ce mois-ci', style: TextStyle(color: p.muted, fontSize: 12)),
+        if (list.isEmpty) Padding(padding: const EdgeInsets.all(16), child: Text(L.t('empty'), style: TextStyle(color: p.muted))),
+        for (final m in list) Padding(padding: const EdgeInsets.only(top: 8), child: KCard(pad: const EdgeInsets.all(12), child: Row(children: [
+          KAvatar(url: m['avatar_url'] as String?, name: s(m['name']), radius: 24), const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(s(m['name']), style: TextStyle(color: p.text, fontWeight: FontWeight.w700)),
+            Text('Inscrit le ${longDate(m['joined_at'])}', style: TextStyle(color: p.muted, fontSize: 11)),
+            if ((m['earned'] as Map).isNotEmpty) Text('Gains générés: ${(m['earned'] as Map).entries.map((e) => money(e.value, '${e.key}')).join(' · ')}', style: TextStyle(color: p.primary, fontSize: 11.5, fontWeight: FontWeight.w600)),
+          ])),
+          Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: BoxDecoration(color: (m['active'] == true ? p.positive : p.muted).withAlpha(40), borderRadius: BorderRadius.circular(14)),
+            child: Text(m['active'] == true ? 'Actif' : 'Inactif', style: TextStyle(color: m['active'] == true ? p.positive : p.muted, fontSize: 11, fontWeight: FontWeight.w700))),
+        ]))),
+      ]);
+    });
   }
 }

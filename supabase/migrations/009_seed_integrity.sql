@@ -1,6 +1,6 @@
 -- KATKOB 009 — configuration initiale (tarifs, plafonds, missions). TOUT est modifiable par l'admin et à valider avec vos partenaires.
 insert into fee_schedules(tx_type,currency,percent,fixed,min_fee,max_fee,reason)
-select * from (values
+select v.a, v.b::text, v.c::numeric, v.d::numeric, v.e::numeric, v.f::numeric, v.g from (values
  ('transfer',null,0.5,0,0,null,'Frais de référence lancement (à valider)'),
  ('deposit',null,0,0,0,null,'Dépôt gratuit au lancement (à valider)'),
  ('withdrawal',null,1.5,0,0,null,'À valider'),

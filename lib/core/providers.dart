@@ -73,3 +73,5 @@ final issuanceReqP = FutureProvider.autoDispose<Rows>((ref) async => await sb.fr
 final cardTransfersP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('card_transfers').select().order('created_at', ascending: false).limit(20));
 final fxRatesP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('fx_rates').select().eq('active', true));
 final cardKycP = FutureProvider.autoDispose<M?>((ref) async => await sb.from('card_kyc_profiles').select().eq('user_id', uid!).maybeSingle());
+final feePhaseP = FutureProvider.autoDispose<M>((ref) async => Map<String, dynamic>.from(await rpc('fee_phase_info') as Map));
+final networkP = FutureProvider.autoDispose<M>((ref) async => Map<String, dynamic>.from(await rpc('my_referral_network') as Map));

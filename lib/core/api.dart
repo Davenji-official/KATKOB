@@ -83,3 +83,11 @@ String errMsg(Object e) {
   }
   return m;
 }
+
+String longDate(dynamic iso) {
+  final d = DateTime.tryParse('$iso');
+  if (d == null) return '';
+  const m = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+  return '${d.day} ${m[d.month - 1]} ${d.year}';
+}
+String pct(dynamic v) => '${n(v).toString().replaceAll('.', ',')} %';

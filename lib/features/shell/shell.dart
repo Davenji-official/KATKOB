@@ -9,6 +9,7 @@ import '../../core/i18n.dart';
 import '../../core/providers.dart';
 import '../../shared/brand.dart';
 import '../../shared/charts.dart';
+import '../../shared/phase.dart';
 import '../../shared/ui.dart';
 import '../cards/cards_screen.dart';
 import '../account/account_screens.dart';
@@ -182,6 +183,7 @@ class HomeTab extends ConsumerWidget {
         Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
           _Action(Icons.north_east, L.t('send'), '/send'), _Action(Icons.qr_code_2, L.t('receive'), '/receive'), _Action(Icons.south_west, L.t('deposit'), '/deposit'), _Action(Icons.account_balance, L.t('withdraw'), '/withdraw'),
         ]),
+        const LaunchBanner(),
         const QuickSend(),
         const SizedBox(height: 8),
         Row(children: [Expanded(child: const GoalsCard()), const SizedBox(width: 12), Expanded(child: const BudgetCard())]),

@@ -63,7 +63,7 @@ class _CardsState extends ConsumerState<CardsTab> {
     return ListView(padding: const EdgeInsets.all(16), children: [
       Row(children: [Expanded(child: Text(L.t('cards'), style: TextStyle(color: p.text, fontSize: 28, fontWeight: FontWeight.w800))), IconButton(tooltip: 'Nouvelle carte', onPressed: () => context.push('/card/new'), icon: Icon(Icons.add_card, color: p.primary))]),
       const SizedBox(height: 12),
-      StateBanner(moduleState(st, 'cards'), 'Cartes Visa / Mastercard'),
+      StateBanner(moduleState(st, 'cards'), 'Carte virtuelle Visa'),
       if (pending.isNotEmpty) _PendingBanner(pending.first, busy: busy, onAct: (a) => act({'action': a, 'reference': pending.first['reference']})),
       asyncBody(ref.watch(cardsP), (cards) {
         if (cards.isEmpty) {

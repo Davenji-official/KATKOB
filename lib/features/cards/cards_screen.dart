@@ -83,7 +83,7 @@ class _CardsState extends ConsumerState<CardsTab> {
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(height: 232, child: PageView(controller: PageController(viewportFraction: .96), onPageChanged: (i) => setState(() => idx = i), children: [
             for (final cd in cards) Padding(padding: const EdgeInsets.only(right: 8), child: KatkobCard(
-              label: cd['balance_synced_at'] == null ? 'Solde non confirmé' : 'Solde confirmé', amount: n(cd['balance_confirmed']), currency: s(cd['currency']), name: holder, brand: s(cd['brand']),
+              label: cd['balance_synced_at'] == null ? 'Solde non confirmé' : 'Solde confirmé', amount: n(cd['balance_confirmed']), currency: s(cd['currency']), name: s(cd['holder_name']).isEmpty ? holder : s(cd['holder_name']).toUpperCase(), brand: s(cd['brand']),
               expiry: cd['status'] == 'active' && cd['expiry_month'] != null ? '${s(cd['expiry_month']).padLeft(2, '0')}/${s(cd['expiry_year']).length > 2 ? s(cd['expiry_year']).substring(2) : s(cd['expiry_year'])}' : s(cd['status']),
               status: s(cd['status']), height: 222,
               footer: [Text('•••• ${s(cd['last4']).isEmpty ? '••••' : cd['last4']}', style: TextStyle(color: cardLook(p).frontText.withAlpha(200), fontSize: 13, letterSpacing: 2))],

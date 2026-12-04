@@ -65,9 +65,16 @@ class ReferralScreen extends ConsumerWidget {
         const Section('Mon réseau'),
         const _Network(),
         const Section('Comment ça marche'),
-        Text('Phase de lancement (jusqu\'au ${longDate(ref.watch(feePhaseP).valueOrNull?['launch_end'])}): ${(n((rules as Map?)?['launch']?['l1']) * 100).toStringAsFixed(0)}% des frais éligibles pour le parrain direct. '
-            'Ensuite: ${(n((rules)?['normal']?['l1']) * 100).toStringAsFixed(0)}% / ${(n((rules)?['normal']?['l2']) * 100).toStringAsFixed(0)}% / ${(n((rules)?['normal']?['l3']) * 100).toStringAsFixed(0)}% sur 3 niveaux (Elite: ${(n((rules)?['normal']?['l1_elite']) * 100).toStringAsFixed(0)}% au niveau 1). '
-            'Aucune commission sur le simple recrutement, ni sur une opération échouée, annulée ou remboursée.', style: TextStyle(color: p.muted, fontSize: 12, height: 1.4)),
+        Builder(builder: (_) {
+          final ph = ref.watch(feePhaseP).valueOrNull;
+          final launch = ph == null || ph['in_launch'] == true;
+          String r(String a, String b) => '${(n((rules as Map?)?[a]?[b]) * 100).toStringAsFixed(0)}%';
+          final normal = 'Taux: ${r('normal', 'l1')} (niveau 1; ${r('normal', 'l1_elite')} pour un Elite), ${r('normal', 'l2')} (niveau 2), ${r('normal', 'l3')} (niveau 3). ';
+          final txt = launch
+              ? 'Phase de lancement jusqu\'au ${longDate(ph?['launch_end'])}: ${r('launch', 'l1')} des frais éligibles pour le parrain direct (niveau 1 seulement). Ensuite, automatiquement: $normal'
+              : normal;
+          return Text('$txt Aucune commission sur le simple recrutement, ni sur une opération échouée, annulée ou remboursée.', style: TextStyle(color: p.muted, fontSize: 12, height: 1.4));
+        }),
       ]));
     }));
   }

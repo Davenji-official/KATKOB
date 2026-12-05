@@ -10,6 +10,12 @@ class StyleNotifier extends StateNotifier<KStyle> {
   final SharedPreferences p;
   StyleNotifier(this.p) : super(KStyle.values.firstWhere((x) => x.name == p.getString('style'), orElse: () => KStyle.azur));
   void set(KStyle v) { state = v; p.setString('style', v.name); }
+  /// Apparence par défaut choisie par l'administrateur: appliquée seulement si l'utilisateur n'a encore rien choisi.
+  void applyDefault(String? name) {
+    if (p.containsKey('style') || name == null) return;
+    final m = KStyle.values.where((x) => x.name == name);
+    if (m.isNotEmpty && state != m.first) state = m.first;
+  }
 }
 final styleProvider = StateNotifierProvider<StyleNotifier, KStyle>((ref) => StyleNotifier(ref.read(prefsProvider)));
 final paletteProvider = Provider<KPalette>((ref) => palettes[ref.watch(styleProvider)]!);
@@ -83,3 +89,7 @@ final fxRatesP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('
 final cardKycP = FutureProvider.autoDispose<M?>((ref) async => await sb.from('card_kyc_profiles').select().eq('user_id', uid!).maybeSingle());
 final feePhaseP = FutureProvider.autoDispose<M>((ref) async => Map<String, dynamic>.from(await rpc('fee_phase_info') as Map));
 final networkP = FutureProvider.autoDispose<M>((ref) async => Map<String, dynamic>.from(await rpc('my_referral_network') as Map));
+final brandingP = FutureProvider<M>((ref) async {
+  try { return Map<String, dynamic>.from(await rpc('public_branding') as Map); } catch (_) { return <String, dynamic>{}; }
+});
+final ordersP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('service_orders').select().order('created_at', ascending: false).limit(20));

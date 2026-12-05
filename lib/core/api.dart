@@ -67,6 +67,9 @@ const _codes = <String, String>{
   'PROFILE_INCOMPLETE': 'Complétez votre téléphone et votre date de naissance dans Mes informations.',
   'CARD_KYC_LOCKED': 'Votre dossier carte est déjà transmis ou approuvé.',
   'INVALID_INPUT': 'Certains champs obligatoires sont vides.',
+  'MAINTENANCE': 'KATKOB est en maintenance. Les opérations reprendront bientôt.',
+  'LAST_ADMIN': 'Impossible: il doit rester au moins un administrateur.',
+  'ORDER_CLOSED': 'Cette commande est déjà clôturée.',
   'FUNDING_EXCEEDS_PRICE': 'La recharge incluse ne peut pas dépasser le prix.',
 };
 

@@ -6,11 +6,16 @@ import '../core/providers.dart';
 import '../core/theme.dart';
 
 // ---------- Logo officiel KATKOB (PNG transparent, lisible sur tous les styles) ----------
-class KLogo extends StatelessWidget {
+class KLogo extends ConsumerWidget {
   final double height;
   const KLogo({super.key, this.height = 40});
   @override
-  Widget build(BuildContext context) => Image.asset('assets/images/logo.png', height: height, fit: BoxFit.contain, filterQuality: FilterQuality.high);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final url = ((ref.watch(brandingP).valueOrNull?['branding'] as Map?)?['logo_url'] ?? '').toString();
+    final asset = Image.asset('assets/images/logo.png', height: height, fit: BoxFit.contain, filterQuality: FilterQuality.high);
+    if (url.isEmpty) return asset;
+    return Image.network(url, height: height, fit: BoxFit.contain, errorBuilder: (_, __, ___) => asset);
+  }
 }
 
 // ---------- Avatar avec photo de profil ----------

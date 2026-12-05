@@ -7,6 +7,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/api.dart';
 import '../../core/i18n.dart';
 import '../../core/providers.dart';
+import 'dart:async';
+import '../../shared/banners.dart';
 import '../../shared/brand.dart';
 import '../../shared/charts.dart';
 import '../../shared/phase.dart';
@@ -24,6 +26,7 @@ class ShellScreen extends ConsumerStatefulWidget {
 
 class _ShellState extends ConsumerState<ShellScreen> with WidgetsBindingObserver {
   RealtimeChannel? ch;
+  Timer? beat;
   bool locked = false;
   bool get bioOn => !kIsWeb && (ref.read(prefsProvider).getBool('biometric') ?? false);
 
@@ -31,6 +34,8 @@ class _ShellState extends ConsumerState<ShellScreen> with WidgetsBindingObserver
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    Future<void> hb() async { try { await rpc('heartbeat'); } catch (_) {} }
+    hb(); beat = Timer.periodic(const Duration(minutes: 2), (_) => hb());
     ch = sb.channel('katkob-${uid ?? 'x'}')
       ..onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'notifications', callback: (_) { ref.invalidate(notifsP); })
       ..onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'ledger_accounts', callback: (_) { ref.invalidate(balancesP); ref.invalidate(txP); })
@@ -51,6 +56,7 @@ class _ShellState extends ConsumerState<ShellScreen> with WidgetsBindingObserver
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    beat?.cancel();
     if (ch != null) sb.removeChannel(ch!);
     super.dispose();
   }
@@ -74,6 +80,15 @@ class _ShellState extends ConsumerState<ShellScreen> with WidgetsBindingObserver
   Widget build(BuildContext context) {
     final p = ref.watch(paletteProvider);
     final tab = ref.watch(tabProvider);
+    final mt = (ref.watch(brandingP).valueOrNull?['maintenance'] as Map?);
+    final isAdm = (ref.watch(rolesP).valueOrNull ?? []).contains('admin');
+    if (mt?['enabled'] == true && !isAdm) {
+      return Scaffold(backgroundColor: p.bg, body: Center(child: Padding(padding: const EdgeInsets.all(28), child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const KLogo(height: 56), const SizedBox(height: 22), Icon(Icons.construction_outlined, size: 48, color: p.primary), const SizedBox(height: 14),
+        Text(s(mt?['message']).isEmpty ? 'Maintenance en cours.' : s(mt?['message']), textAlign: TextAlign.center, style: TextStyle(color: p.text, fontSize: 16, height: 1.4)),
+        const SizedBox(height: 18), TextButton(onPressed: () => sb.auth.signOut(), child: Text(L.t('logout'), style: TextStyle(color: p.muted))),
+      ]))));
+    }
     if (locked) {
       return Scaffold(backgroundColor: p.bg, body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
         Icon(Icons.lock_outline, size: 56, color: p.primary), const SizedBox(height: 16),
@@ -167,6 +182,7 @@ class HomeTab extends ConsumerWidget {
           ]),
         ]),
         const SizedBox(height: 10),
+        const BannerStrip(placement: 'home'),
         Row(children: [
           InkWell(borderRadius: BorderRadius.circular(40), onTap: () => context.push('/profile'), child: KAvatar(url: prof.valueOrNull?['avatar_url'] as String?, name: fullName, radius: 28)),
           const SizedBox(width: 14),

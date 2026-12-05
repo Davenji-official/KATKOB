@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/api.dart';
 import '../../core/i18n.dart';
 import '../../core/providers.dart';
+import '../../shared/banners.dart';
 import '../../shared/brand.dart';
 import '../../shared/ui.dart';
 
@@ -160,6 +161,7 @@ class _AuthShell extends ConsumerWidget {
       backgroundColor: p.bg,
       body: SafeArea(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 460), child: ListView(padding: const EdgeInsets.all(24), children: [
         const SizedBox(height: 12), const Center(child: Logo()), const SizedBox(height: 28),
+        const BannerStrip(placement: 'login'),
         Text(title, style: TextStyle(color: p.text, fontSize: 28, fontWeight: FontWeight.w800)), const SizedBox(height: 18), ...children,
       ])))),
     );

@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/api.dart';
 import '../../core/providers.dart';
+import '../../shared/brand.dart';
 import '../../shared/ui.dart';
+import 'admin_panel.dart';
 
 final _dashP = FutureProvider.autoDispose<M>((ref) async => Map<String, dynamic>.from(await rpc('admin_dashboard') as Map));
 final _pendKycP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('user_kyc').select('*, profiles(full_name,email)').eq('status', 'en_cours').order('submitted_at'));
@@ -13,73 +15,92 @@ final _auditP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('a
 final _opsP = FutureProvider.autoDispose<M>((ref) async => Map<String, dynamic>.from(await rpc('admin_pending_ops') as Map));
 final _allTicketsP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('support_tickets').select().neq('status', 'resolu').order('updated_at'));
 
-class AdminScreen extends ConsumerWidget {
+class AdminScreen extends ConsumerStatefulWidget {
   const AdminScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final p = ref.watch(paletteProvider);
-    final roles = ref.watch(rolesP).valueOrNull ?? [];
-    final isAdmin = roles.contains('admin');
-    return DefaultTabController(length: 8, child: Scaffold(
-      backgroundColor: p.bg,
-      appBar: AppBar(backgroundColor: p.bg, foregroundColor: p.text, elevation: 0, title: const Text('Administration', style: TextStyle(fontWeight: FontWeight.w700)),
-        bottom: TabBar(isScrollable: true, labelColor: p.primary, unselectedLabelColor: p.muted, indicatorColor: p.primary, tabs: const [Tab(text: 'Tableau'), Tab(text: 'Utilisateurs'), Tab(text: 'KYC'), Tab(text: 'Opérations'), Tab(text: 'Tarifs'), Tab(text: 'Cartes & Taux'), Tab(text: 'Prestataires'), Tab(text: 'Audit')])),
-      body: SafeArea(child: !isAdmin ? Center(child: Text('Accès administrateur requis.', style: TextStyle(color: p.muted))) : const TabBarView(children: [_Dash(), _Users(), _Kyc(), _Ops(), _Fees(), _CardsAdmin(), _Providers(), _Audit()])),
-    ));
+  ConsumerState<AdminScreen> createState() => _AdminState();
+}
+class _AdminState extends ConsumerState<AdminScreen> {
+  M? st;
+  bool loading = true, busy = false;
+  final code = TextEditingController();
+  String? err;
+  @override
+  void initState() { super.initState(); check(); }
+  Future<void> check() async {
+    try { final r = await rpc('admin_status'); if (mounted) setState(() { st = Map<String, dynamic>.from(r as Map); loading = false; }); }
+    catch (e) { if (mounted) setState(() { err = errMsg(e); loading = false; }); }
   }
-}
-
-class _Dash extends ConsumerWidget {
-  const _Dash();
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final p = ref.watch(paletteProvider);
-    return RefreshIndicator(onRefresh: () async => ref.invalidate(_dashP), child: asyncBody(ref.watch(_dashP), (d) {
-      Widget k(String l, dynamic v) => KCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(s(v), style: TextStyle(color: p.text, fontSize: 22, fontWeight: FontWeight.w800)), Text(l, style: TextStyle(color: p.muted, fontSize: 12))]));
-      String m(dynamic v) => v is Map && v.isNotEmpty ? v.entries.map((e) => money(e.value, '${e.key}')).join(' · ') : '—';
-      return ListView(padding: const EdgeInsets.all(16), children: [
-        GridView.count(crossAxisCount: 2, shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), mainAxisSpacing: 10, crossAxisSpacing: 10, childAspectRatio: 1.9, children: [
-          k('Inscrits', d['users']), k('Nouveaux (30 j)', d['users_30d']), k('Actifs (30 j)', d['active_30d']), k('KYC en attente', d['kyc_pending']), k('Comptes restreints', d['restricted']),
-          k('Entreprises', d['businesses']), k('Entreprises à vérifier', d['businesses_pending']), k('Cartes', d['cards']), k('Tickets ouverts', d['tickets_open']), k('Dépôts en attente', d['pending_deposits']), k('Retraits en attente', d['pending_withdrawals']),
-        ]),
-        const SizedBox(height: 10), k('Volume 30 j', m(d['volume_30d'])), const SizedBox(height: 8), k('Frais 30 j', m(d['fees_30d'])), const SizedBox(height: 8), k('Commissions 30 j', m(d['commissions_30d'])), const SizedBox(height: 8), k('Cashback 30 j', m(d['cashback_30d'])),
-        const SizedBox(height: 12),
-        KButton('Lancer le rapprochement du ledger', icon: Icons.fact_check_outlined, onPressed: () => guard(context, () async {
-          final r = await rpc('admin_run_reconciliation') as List;
-          if (!context.mounted) return;
-          await showDialog(context: context, builder: (ctx) => AlertDialog(title: Text(r.isEmpty ? 'Aucune anomalie' : '${r.length} anomalie(s)'), content: SingleChildScrollView(child: Text(r.isEmpty ? 'Le grand livre est équilibré et les soldes concordent avec les écritures.' : r.map((e) => '$e').join('\n'))), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fermer'))]));
-        })),
-      ]);
-    }));
+  Future<void> unlock() async {
+    setState(() { busy = true; err = null; });
+    try { await rpc('admin_unlock', {'p_code': code.text}); code.clear(); await check(); }
+    catch (e) {
+      final m = '$e';
+      err = m.contains('TOO_MANY') ? 'Trop d\'essais. Réessayez dans 15 minutes.' : m.contains('INVALID_CODE') ? 'Code incorrect.' : m.contains('CODE_NOT_SET') ? 'Le code n\'est pas encore défini (voir le guide).' : 'Accès refusé.';
+    }
+    if (mounted) setState(() => busy = false);
   }
-}
-
-class _Users extends ConsumerStatefulWidget {
-  const _Users();
-  @override
-  ConsumerState<_Users> createState() => _UsersState();
-}
-class _UsersState extends ConsumerState<_Users> {
-  final q = TextEditingController();
-  Rows rows = [];
-  Future<void> load() async { await guard(context, () async { final r = await rpc('admin_users', {'p_search': q.text.trim(), 'p_limit': 30}) as List; setState(() => rows = r.map((e) => Map<String, dynamic>.from(e as Map)).toList()); }); }
-  @override
-  void initState() { super.initState(); WidgetsBinding.instance.addPostFrameCallback((_) => load()); }
+  Future<void> lock() async { await rpc('admin_lock'); ref.invalidate(overviewP); await check(); }
   @override
   Widget build(BuildContext context) {
     final p = ref.watch(paletteProvider);
-    return ListView(padding: const EdgeInsets.all(16), children: [
-      Row(children: [Expanded(child: KField(q, 'Rechercher (nom, e-mail, téléphone)', icon: Icons.search, onChanged: (_) {})), IconButton(onPressed: load, icon: Icon(Icons.search, color: p.primary))]),
-      for (final u in rows) Padding(padding: const EdgeInsets.only(bottom: 8), child: KCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('${u['full_name']} · ${u['email']}', style: TextStyle(color: p.text, fontWeight: FontWeight.w700)),
-        Text('${u['status']} · KYC ${u['kyc_status']} (niv. ${u['kyc_level']}) · ${u['referral_code']}', style: TextStyle(color: p.muted, fontSize: 12)),
-        Wrap(spacing: 6, children: [for (final st in ['active', 'restricted', 'suspended']) if (st != u['status']) ActionChip(label: Text(st), onPressed: () async {
-          final reason = await promptDialog(context, 'Justification ($st)');
-          if (reason == null || reason.isEmpty || !context.mounted) return;
-          await guard(context, () async { await rpc('admin_set_user_status', {'p_user': u['id'], 'p_status': st, 'p_reason': reason}); await load(); }, ok: 'Statut mis à jour');
-        })]),
-      ]))),
-    ]);
+    if (loading) return Scaffold(backgroundColor: p.bg, body: const Center(child: CircularProgressIndicator()));
+    if (st?['is_admin'] != true) return KPage(title: '', body: Center(child: Text(err ?? 'Accès refusé.', style: TextStyle(color: p.muted))));
+    if (st?['unlocked'] != true) {
+      return KPage(title: 'Accès sécurisé', body: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 420), child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(24), children: [
+        Icon(Icons.shield_outlined, size: 56, color: p.primary), const SizedBox(height: 16),
+        Text('Centre de contrôle', textAlign: TextAlign.center, style: TextStyle(color: p.text, fontSize: 22, fontWeight: FontWeight.w800)), const SizedBox(height: 6),
+        Text('Saisissez le code administrateur.', textAlign: TextAlign.center, style: TextStyle(color: p.muted)), const SizedBox(height: 18),
+        KField(code, 'Code', obscure: true, icon: Icons.key_outlined), KButton('Déverrouiller', loading: busy, onPressed: unlock),
+        if (err != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(err!, textAlign: TextAlign.center, style: TextStyle(color: p.negative))),
+      ]))));
+    }
+    return _AdminShell(onLock: lock, onExpired: check);
+  }
+}
+
+class _AdminShell extends ConsumerStatefulWidget {
+  final VoidCallback onLock, onExpired;
+  const _AdminShell({required this.onLock, required this.onExpired});
+  @override
+  ConsumerState<_AdminShell> createState() => _AdminShellState();
+}
+class _AdminShellState extends ConsumerState<_AdminShell> with LiveRefresh<_AdminShell> {
+  int section = 0;
+  String filter = 'all';
+  static const names = ['Moniteur', 'Finances', 'Utilisateurs', 'Opérations', 'Vérifications', 'Parrainage', 'Tarifs & taux', 'Cartes', 'Contenu & marque', 'Équipe & sécurité', 'Prestataires', 'Journal'];
+  @override
+  void initState() { super.initState(); live(const Duration(minutes: 1), () async { try { final r = await rpc('admin_status'); if ((r as Map)['unlocked'] != true) widget.onExpired(); } catch (_) { widget.onExpired(); } }); }
+  @override
+  Widget build(BuildContext context) {
+    final p = ref.watch(paletteProvider);
+    final body = switch (section) {
+      0 => AdminMonitor(onUsers: (f) => setState(() { filter = f; section = 2; }), onGo: (i) => setState(() => section = i)),
+      1 => const AdminFinance(),
+      2 => AdminUsers(key: ValueKey(filter), initialFilter: filter),
+      3 => const _Ops(),
+      4 => const _Kyc(),
+      5 => const AdminReferral(),
+      6 => const _Fees(),
+      7 => const _CardsAdmin(),
+      8 => const AdminContent(),
+      9 => AdminTeam(onLock: widget.onLock),
+      10 => const _Providers(),
+      _ => const _Audit(),
+    };
+    return Scaffold(
+      backgroundColor: p.bg,
+      body: SafeArea(child: Column(children: [
+        Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 4), child: Row(children: [
+          IconButton(onPressed: () => Navigator.of(context).maybePop(), icon: Icon(Icons.arrow_back, color: p.text)),
+          const KLogo(height: 26), const SizedBox(width: 10),
+          Expanded(child: Text('Centre de contrôle', style: TextStyle(color: p.text, fontSize: 16, fontWeight: FontWeight.w800))),
+          IconButton(tooltip: 'Verrouiller', onPressed: widget.onLock, icon: Icon(Icons.lock_outline, color: p.primary)),
+        ])),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4), child: Chips([for (var i = 0; i < names.length; i++) '$i'], '$section', (v) => setState(() => section = int.parse(v)), labelOf: (v) => names[int.parse(v)])),
+        Expanded(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 900), child: body))),
+      ])),
+    );
   }
 }
 
@@ -126,7 +147,7 @@ class _Ops extends ConsumerWidget {
       }
       return ListView(padding: const EdgeInsets.all(16), children: [
         KButton('Rapprocher les dépôts en attente', icon: Icons.sync, secondary: true, onPressed: () => guard(context, () async { final r = await callFn('verify-provider-transaction', {'all': true}); if (context.mounted) context.toast(r['ok'] == true ? '${r['checked']} vérifié(s), ${r['confirmed']} confirmé(s)' : s(r['message'])); ref.invalidate(_opsP); })),
-        list('Dépôts', 'deposits'), list('Retraits', 'withdrawals'), list('Services', 'orders'),
+        list('Dépôts', 'deposits'), list('Retraits', 'withdrawals'), const _OrdersQueue(),
         const Section('Remboursement'),
         Text('Un remboursement crée des écritures compensatoires; aucune écriture n\'est modifiée.', style: TextStyle(color: p.muted, fontSize: 12)),
         KButton('Rembourser une transaction (ID)', secondary: true, onPressed: () async {
@@ -273,6 +294,34 @@ class _CardsAdmin extends ConsumerWidget {
       asyncBody(ref.watch(_issuanceAllP), (rows) => Column(children: [
         for (final r in rows) ListTile(dense: true, contentPadding: EdgeInsets.zero, title: Text('${r['reference']} · ${r['brand']} · ${money(r['total_amount'], 'USD')}', style: TextStyle(color: p.text)), subtitle: Text('${r['status']} · ${shortDate(r['created_at'])}${s(r['error']).isEmpty ? '' : '\n${r['error']}'}', style: TextStyle(color: p.muted, fontSize: 12)),
           trailing: r['status'] == 'creation_en_cours' ? TextButton(onPressed: () async { final reason = await promptDialog(context, 'Annuler (carte non créée chez l\'émetteur): justification'); if (reason == null || reason.isEmpty || !context.mounted) return; await guard(context, () async { await rpc('admin_fail_issuance', {'p_ref': r['reference'], 'p_reason': reason}); ref.invalidate(_issuanceAllP); }, ok: 'Demande annulée, fonds libérés'); }, child: const Text('Annuler')) : r['status'] == 'financement_echoue' ? TextButton(onPressed: () async { final reason = await promptDialog(context, 'Libérer les fonds réservés: justification'); if (reason == null || reason.isEmpty || !context.mounted) return; await guard(context, () async { await rpc('admin_release_issuance_funding', {'p_ref': r['reference'], 'p_reason': reason}); ref.invalidate(_issuanceAllP); }, ok: 'Fonds libérés'); }, child: const Text('Libérer')) : null),
+      ])),
+    ]);
+  }
+}
+
+final _ordersQueueP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('service_orders').select('*, profiles(full_name,email)').inFilter('status', ['en_attente', 'en_traitement']).order('created_at'));
+
+// Commandes (recharges, factures, produits numériques) traitées par l'équipe
+class _OrdersQueue extends ConsumerWidget {
+  const _OrdersQueue();
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = ref.watch(paletteProvider);
+    Future<void> handle(Map o, bool ok) async {
+      final note = await promptDialog(context, ok ? 'Note de livraison (code, référence… visible par le client)' : 'Motif du refus');
+      if (note == null || !context.mounted) return;
+      await guard(context, () async { await rpc('admin_fulfill_service_order', {'p_ref': o['reference'], 'p_success': ok, 'p_note': note}); ref.invalidate(_ordersQueueP); }, ok: ok ? 'Commande livrée' : 'Commande refusée, fonds libérés');
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Section('Commandes à traiter'),
+      asyncBody(ref.watch(_ordersQueueP), (rows) => rows.isEmpty ? Text('Aucune commande en attente.', style: TextStyle(color: p.muted)) : Column(children: [
+        for (final o in rows) Padding(padding: const EdgeInsets.only(bottom: 8), child: KCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${o['kind']} · ${o['provider']} · ${money(o['amount'], s(o['currency']))}', style: TextStyle(color: p.text, fontWeight: FontWeight.w800)),
+          Text('Cible: ${o['target']}', style: TextStyle(color: p.primary, fontWeight: FontWeight.w600)),
+          Text('${(o['profiles'] as Map?)?['full_name'] ?? ''} · ${(o['profiles'] as Map?)?['email'] ?? ''} · ${shortDate(o['created_at'])}', style: TextStyle(color: p.muted, fontSize: 11.5)),
+          const SizedBox(height: 6),
+          Row(children: [Expanded(child: FilledButton(onPressed: () => handle(o, true), child: const Text('Marquer livré'))), const SizedBox(width: 8), OutlinedButton(onPressed: () => handle(o, false), child: const Text('Refuser'))]),
+        ]))),
       ])),
     ]);
   }

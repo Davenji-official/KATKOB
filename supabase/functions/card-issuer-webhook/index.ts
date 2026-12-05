@@ -8,11 +8,14 @@ import { completeIssuance } from "../_shared/cardflow.ts";
 Deno.serve(async (req) => {
   const token = env("CARD_WEBHOOK_TOKEN");
   const k = new URL(req.url).searchParams.get("k") ?? "";
-  if (!token || !safeEqual(k, token)) return json({ ok: false }, 401);       // l'URL enregistrée chez l'émetteur DOIT contenir ?k=VOTRE_JETON
-  if (req.method !== "POST") return json({ ok: true });                       // vérification de l'URL (GET/HEAD/OPTIONS): 200
-  const issuer = getIssuer(); if (!issuer) return json({ ok: true, note: "configuration_requise" });
-  let ev: any; try { ev = await req.json(); } catch { return json({ ok: true, note: "ignored" }); }
-  if (!ev || typeof ev !== "object" || !ev.event) return json({ ok: true, note: "test" });   // charge de test de vérification: 200
+  const tokenOk = !!token && safeEqual(k, token);
+  // Vérification d'URL (GET/HEAD/OPTIONS ou charge de test sans événement): toujours 200, aucune action exécutée.
+  if (req.method !== "POST") return json({ ok: true, service: "katkob-card-webhook", token: tokenOk ? "ok" : (token ? "invalid" : "not_configured") });
+  let ev: any; try { ev = await req.json(); } catch { ev = null; }
+  if (!ev || typeof ev !== "object" || !ev.event) return json({ ok: true, note: "test", token: tokenOk ? "ok" : (token ? "invalid" : "not_configured") });
+  // Événement réel: le jeton est obligatoire.
+  if (!tokenOk) return json({ ok: false, reason: token ? "token_invalid" : "CARD_WEBHOOK_TOKEN_not_configured" }, 401);
+  const issuer = getIssuer(); if (!issuer) return json({ ok: false, reason: "issuer_not_configured" }, 503);
   const sb = admin();
   const eventId = `${ev.id ?? ""}:${ev.event ?? ""}`;
   const { error: dup } = await sb.from("provider_webhooks").insert({ provider: "card_issuer", event_id: eventId, signature_valid: true, payload: ev });

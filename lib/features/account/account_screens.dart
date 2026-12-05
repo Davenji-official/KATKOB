@@ -40,7 +40,6 @@ class SettingsTab extends ConsumerWidget {
       tile(Icons.notifications_none, L.t('notifications'), '/notifications'), const SizedBox(height: 8),
       tile(Icons.groups_outlined, L.t('referral'), '/referral'), const SizedBox(height: 8),
       tile(Icons.support_agent, L.t('support'), '/support'), const SizedBox(height: 8),
-      if (roles.contains('admin') || roles.contains('support')) ...[tile(Icons.admin_panel_settings_outlined, L.t('admin'), '/admin'), const SizedBox(height: 8)],
       asyncBody(ref.watch(settingsP), (st) {
         final ch = (st['official_channels'] as Map?) ?? {};
         final links = ch.entries.where((e) => s(e.value).isNotEmpty).toList();
@@ -49,7 +48,7 @@ class SettingsTab extends ConsumerWidget {
       }),
       const SizedBox(height: 12),
       KButton(L.t('logout'), secondary: true, icon: Icons.logout, onPressed: () async { await sb.auth.signOut(); }),
-      const SizedBox(height: 10), Column(children: [const KLogo(height: 40), const SizedBox(height: 6), Text('Powered by FIBRAXA · ${L.t('tagline')}', style: TextStyle(color: p.muted, fontSize: 11))]),
+      const SizedBox(height: 10), const _EggLogo(),
     ]);
   }
 }
@@ -201,7 +200,6 @@ class _KycState extends ConsumerState<KycScreen> {
     final prof = ref.watch(profileP).valueOrNull;
     Widget slot(String k, String label) => Expanded(child: Padding(padding: const EdgeInsets.all(4), child: KCard(onTap: () => pick(k), child: Column(children: [Icon(files.containsKey(k) ? Icons.check_circle : Icons.add_a_photo_outlined, color: files.containsKey(k) ? p.positive : p.primary), const SizedBox(height: 4), Text(label, textAlign: TextAlign.center, style: TextStyle(color: p.text, fontSize: 11))]))));
     return KPage(title: L.t('kyc'), scroll: true, body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      StateBanner(moduleState(st, 'kyc_provider'), 'Vérification automatique'),
       KCard(child: Row(children: [Icon(Icons.verified_user_outlined, color: p.primary), const SizedBox(width: 10), Expanded(child: Text('Statut: ${prof?['kyc_status'] ?? '—'} · niveau ${prof?['kyc_level'] ?? 0}. Vos documents sont stockés dans un espace privé et examinés par l\'équipe.', style: TextStyle(color: p.text, fontSize: 13)))])),
       const SizedBox(height: 12),
       Chips(const ['carte_identite', 'passeport', 'permis'], docType, (v) => setState(() => docType = v), labelOf: (v) => {'carte_identite': 'Carte d\'identité', 'passeport': 'Passeport', 'permis': 'Permis'}[v]!),
@@ -302,5 +300,30 @@ class _TicketState extends ConsumerState<TicketScreen> {
         Expanded(child: KField(msg, 'Votre message')), IconButton(onPressed: () => send(), icon: Icon(Icons.send, color: p.primary)),
       ])),
     ]));
+  }
+}
+
+// Le logo en bas du profil: 10 touches rapprochées ouvrent l'accès sécurisé (panneau d'administration)
+class _EggLogo extends ConsumerStatefulWidget {
+  const _EggLogo();
+  @override
+  ConsumerState<_EggLogo> createState() => _EggState();
+}
+class _EggState extends ConsumerState<_EggLogo> {
+  int taps = 0;
+  DateTime last = DateTime.fromMillisecondsSinceEpoch(0);
+  @override
+  Widget build(BuildContext context) {
+    final p = ref.watch(paletteProvider);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        final now = DateTime.now();
+        taps = now.difference(last).inMilliseconds > 2500 ? 1 : taps + 1;
+        last = now;
+        if (taps >= 10) { taps = 0; context.push('/admin'); }
+      },
+      child: Column(children: [const KLogo(height: 40), const SizedBox(height: 6), Text('Powered by FIBRAXA · ${L.t('tagline')}', style: TextStyle(color: p.muted, fontSize: 11))]),
+    );
   }
 }

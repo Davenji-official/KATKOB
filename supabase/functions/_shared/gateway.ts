@@ -4,6 +4,7 @@ import { env, hmacHex, safeEqual } from "./util.ts";
 
 export const GATEWAY_REQUIRED = ["GATEWAY_BASE_URL", "GATEWAY_CLIENT_ID", "GATEWAY_CLIENT_SECRET"];
 export class GatewayRejected extends Error { code?: string; constructor(m: string, code?: string) { super(m); this.code = code; } }
+const msgOf = (d: any) => String(d?.message ?? d?.error ?? d?.raw ?? "").slice(0, 140);
 
 const base = () => env("GATEWAY_BASE_URL").replace(/\/+$/, "");
 type Resp = { status: number; data: any };
@@ -33,7 +34,7 @@ export async function createPayment(p: { reference: string; amount: number; meth
   if (ussd) body.phone_number = normalizePhone(p.phone!);
   const r = await call("POST", "api/paiement-marchand", body);
   if (r.status === 200 && r.data?.status === true) return { url: (r.data.url as string | null) ?? null, transactionId: String(r.data.transaction_id) };
-  if ([400, 404, 405].includes(r.status)) throw new GatewayRejected("Demande refusée", String(r.status));
+  if ([400, 404, 405].includes(r.status)) throw new GatewayRejected(`HTTP ${r.status}: ${msgOf(r.data) || "demande refusée"}`, String(r.status));
   throw new Error(`GATEWAY_UNCERTAIN_${r.status}`);       // 429 / 503 / autre: incertain
 }
 
@@ -117,4 +118,31 @@ export async function runPayout(w: { reference: string; amount: number; method: 
     try { const ex = await verifyWithdrawal(token, w.reference); if (ex) return ex; } catch { /* ignore */ }
     return { state: "pending", message: "Résultat en cours de vérification" };
   }
+}
+
+/** Test pas à pas de la passerelle (aucun secret n'est renvoyé). Utilisé par le panneau d'administration. */
+export async function diagnose(): Promise<{ step: string; ok: boolean; detail: string }[]> {
+  const out: { step: string; ok: boolean; detail: string }[] = [];
+  const miss = GATEWAY_REQUIRED.filter((k) => !env(k));
+  out.push({ step: "Secrets de la passerelle", ok: miss.length === 0, detail: miss.length ? `manquants: ${miss.join(", ")}` : "tous présents" });
+  if (miss.length) return out;
+  let token = "";
+  try {
+    const r = await call("POST", "api/auth/marchand", { client_id: env("GATEWAY_CLIENT_ID"), client_secret: env("GATEWAY_CLIENT_SECRET") });
+    token = r.data?.token ?? "";
+    out.push({ step: "Authentification marchand (Client ID + secret)", ok: r.status === 200 && !!token, detail: r.status === 200 && token ? "identifiants acceptés" : `HTTP ${r.status}: ${msgOf(r.data)}` });
+  } catch (e) { out.push({ step: "Authentification marchand", ok: false, detail: "service injoignable: " + String(e).slice(0, 100) }); }
+  if (token) {
+    try {
+      const r = await call("GET", "api/marchand/balance", undefined, token);
+      const d = r.data?.data;
+      out.push({ step: "Solde prépayé (liquidités pour les retraits)", ok: r.status === 200, detail: r.status === 200 ? `disponible: ${d?.available_balance} ${d?.currency}${d?.is_active === false ? " — compte inactif" : ""}` : `HTTP ${r.status}: ${msgOf(r.data)}` });
+    } catch (e) { out.push({ step: "Solde prépayé", ok: false, detail: String(e).slice(0, 100) }); }
+  }
+  try {
+    const r = await call("POST", "api/paiement-verify", { client_id: env("GATEWAY_CLIENT_ID"), refference_id: "KATKOB-DIAG-0" });
+    out.push({ step: "Vérification des paiements (Client ID)", ok: [200, 404].includes(r.status), detail: [200, 404].includes(r.status) ? "Client ID reconnu (référence de test introuvable: normal)" : `HTTP ${r.status}: ${msgOf(r.data)}` });
+  } catch (e) { out.push({ step: "Vérification des paiements", ok: false, detail: String(e).slice(0, 100) }); }
+  out.push({ step: "Retraits activés (GATEWAY_PAYOUT_ENABLED)", ok: env("GATEWAY_PAYOUT_ENABLED") === "true", detail: env("GATEWAY_PAYOUT_ENABLED") === "true" ? "oui" : "non: mettre true pour ouvrir les retraits" });
+  return out;
 }

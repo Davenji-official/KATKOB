@@ -24,7 +24,7 @@ Deno.serve(async (req) => {
     if (e instanceof gw.GatewayRejected) {
       await sb.rpc("mark_deposit", { p_reference: dep.reference, p_status: "echouee", p_provider_ref: null, p_url: null, p_error: e.message });
       await touchProvider(sb, "gateway", e.message);
-      return json({ ok: false, message: "La demande a été refusée. Aucun montant n'a été débité." }, 422);
+      return json({ ok: false, message: `La demande a été refusée par le service de paiement${e.code ? ` (code ${e.code})` : ""}. Aucun montant n'a été débité.` }, 422);
     }
     await touchProvider(sb, "gateway", String(e));
     return json({ ok: true, reference: dep.reference, pending_check: true, message: "Demande en cours de vérification. Si vous avez payé, votre solde sera crédité automatiquement." });

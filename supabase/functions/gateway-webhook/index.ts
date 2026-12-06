@@ -7,7 +7,8 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ ok: false }, 405);
   if (!Deno.env.get("GATEWAY_CLIENT_SECRET")) return json({ ok: false, state: "configuration_requise" }, 503);
   const raw = await req.text();
-  const valid = await gw.webhookSignatureOk(raw, req.headers.get("x-webhook-signature"));
+  const sigHeader = req.headers.get("x-webhook-signature");
+  const valid = await gw.webhookSignatureOk(raw, sigHeader);
   let ev: any;
   try { ev = JSON.parse(raw); } catch { return json({ ok: false }, 400); }
   const sb = admin();
@@ -15,7 +16,8 @@ Deno.serve(async (req) => {
   const eventId = `${t.transaction_id}:${ev?.event}:${t.new_status ?? t.status ?? ""}:${ev?.timestamp ?? ""}`;
   const { error: dup } = await sb.from("provider_webhooks").insert({ provider: "gateway", event_id: eventId, signature_valid: valid, payload: ev });
   if (dup) return json({ ok: true, replay: true });
-  if (!valid) return json({ ok: false, message: "Signature invalide" }, 401);
+  // La signature n'est envoyée que si un secret est configuré côté passerelle: absente => on continue (re-vérification directe plus bas); présente mais fausse => refus.
+  if (sigHeader && !valid) return json({ ok: false, message: "Signature invalide" }, 401);
 
   const reference = String(t.reference_id ?? "");
   if (!reference.startsWith("DEP-")) return json({ ok: true, ignored: true });

@@ -192,6 +192,16 @@ class _Providers extends ConsumerWidget {
     final st = ref.watch(settingsP).valueOrNull;
     final ms = (st?['modules_state'] as Map?) ?? {};
     return ListView(padding: const EdgeInsets.all(16), children: [
+      KButton('Tester la passerelle de paiement', secondary: true, icon: Icons.health_and_safety_outlined, onPressed: () => guard(context, () async {
+        final r = await callFn('gateway-diagnostic', {});
+        if (!context.mounted) return;
+        final steps = ((r['steps'] as List?) ?? []).cast<Map>();
+        await showDialog(context: context, builder: (ctx) => AlertDialog(title: const Text('Diagnostic de la passerelle'), content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (steps.isEmpty) Text(s(r['message'])),
+          for (final st in steps) Padding(padding: const EdgeInsets.only(bottom: 10), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Icon(st['ok'] == true ? Icons.check_circle : Icons.cancel, color: st['ok'] == true ? Colors.green : Colors.red, size: 20), const SizedBox(width: 8), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(s(st['step']), style: const TextStyle(fontWeight: FontWeight.w700)), Text(s(st['detail']), style: const TextStyle(fontSize: 12))]))])),
+        ])), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fermer'))]));
+      })),
+      const SizedBox(height: 8),
       Text('Activez un module uniquement quand le contrat, les identifiants et les tests sont validés. L\'application affiche cet état aux utilisateurs.', style: TextStyle(color: p.muted, fontSize: 12)),
       for (final e in ms.entries) Padding(padding: const EdgeInsets.only(top: 8), child: KCard(child: Row(children: [
         Expanded(child: Text('${e.key}', style: TextStyle(color: p.text, fontWeight: FontWeight.w700))),

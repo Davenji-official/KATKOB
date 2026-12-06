@@ -57,17 +57,28 @@ class _SvcState extends ConsumerState<ServiceOrderScreen> {
       Chips(const ['HTG', 'USD'], cur, (v) => setState(() => cur = v)), const SizedBox(height: 12),
       KField(target, widget.kind == 'airtime' ? 'Numéro à recharger' : widget.kind == 'bill' ? 'Référence / numéro de compte' : 'Identifiant de la carte (dernier 4 chiffres)', type: TextInputType.text, icon: Icons.tag),
       KField(amount, L.t('amount'), type: const TextInputType.numberWithOptions(decimal: true), icon: Icons.payments_outlined),
-      KButton('Confirmer', loading: busy, onPressed: () async {
+      KButton('Commander', loading: busy, onPressed: () async {
+        final a = num.tryParse(amount.text);
+        if (a == null || a <= 0 || target.text.trim().isEmpty) { context.toast('Renseignez la cible et le montant.'); return; }
         setState(() { busy = true; info = null; });
         try {
-          final r = await callFn('service-order', {'kind': widget.kind, 'provider': provider, 'target': target.text.trim(), 'amount': num.tryParse(amount.text), 'currency': cur});
-          info = r['ok'] == true ? (s(r['message']).isEmpty ? L.t('success') : s(r['message'])) : s(r['message']);
-          refreshAll(ref);
+          final r = await callFn('service-order', {'kind': widget.kind, 'provider': provider, 'target': target.text.trim(), 'amount': a, 'currency': cur});
+          info = r['ok'] == true ? '${r['message']} (réf. ${r['reference']})' : s(r['message']);
+          if (r['ok'] == true) { target.clear(); amount.clear(); }
+          refreshAll(ref); ref.invalidate(ordersP);
         } catch (e) { info = errMsg(e); }
         if (mounted) setState(() => busy = false);
       }),
       if (info != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(info!, style: TextStyle(color: p.text))),
-      Text('\nL\'opérateur n\'est pas détecté automatiquement: choisissez-le vous-même.', style: TextStyle(color: p.muted, fontSize: 12)),
+      const Section('Mes commandes'),
+      asyncBody(ref.watch(ordersP), (rows) {
+        final mine = rows.where((o) => o['kind'] == widget.kind).toList();
+        if (mine.isEmpty) return Text(L.t('empty'), style: TextStyle(color: p.muted));
+        return Column(children: [for (final o in mine) ListTile(contentPadding: EdgeInsets.zero, leading: Icon(o['status'] == 'confirmee' ? Icons.check_circle : o['status'] == 'echouee' ? Icons.cancel_outlined : Icons.hourglass_top, color: o['status'] == 'confirmee' ? p.positive : p.muted),
+          title: Text('${o['provider']} · ${o['target']} · ${money(o['amount'], s(o['currency']))}', style: TextStyle(color: p.text, fontSize: 13)),
+          subtitle: Text('${o['status']} · ${shortDate(o['created_at'])}${s((o['metadata'] as Map?)?['delivery_note']).isEmpty ? '' : '\n${(o['metadata'] as Map)['delivery_note']}'}', style: TextStyle(color: p.muted, fontSize: 11.5)))]);
+      }),
+      Text('\nTraitement assisté: choisissez l\'opérateur vous-même. Délai de livraison indicatif: quelques minutes à quelques heures.', style: TextStyle(color: p.muted, fontSize: 12)),
     ]));
   }
 }
@@ -84,8 +95,12 @@ class DigitalScreen extends ConsumerWidget {
         for (final r in rows) Padding(padding: const EdgeInsets.only(bottom: 10), child: KCard(child: Row(children: [
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(s(r['name']), style: TextStyle(color: p.text, fontWeight: FontWeight.w700)), Text(s(r['vendor']), style: TextStyle(color: p.muted, fontSize: 12))])),
           FilledButton(onPressed: () async {
-            final res = await callFn('service-order', {'kind': 'digital', 'provider': s(r['vendor']), 'target': s(r['id']), 'amount': n(r['price']), 'currency': r['currency']});
-            if (context.mounted) context.toast(s(res['message']).isEmpty ? L.t('success') : s(res['message']));
+            await guard(context, () async {
+              final res = await callFn('service-order', {'kind': 'digital', 'provider': s(r['vendor']), 'target': s(r['name']), 'amount': n(r['price']), 'currency': r['currency'], 'meta': {'product_id': s(r['id'])}});
+              if (res['ok'] != true) throw s(res['message']);
+              refreshAll(ref); ref.invalidate(ordersP);
+              if (context.mounted) context.toast(s(res['message']));
+            });
           }, child: Text(money(r['price'], s(r['currency'])))),
         ]))),
       ])),

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,7 +12,8 @@ extension Ctx on BuildContext {
   void toast(String m) => ScaffoldMessenger.of(this).showSnackBar(SnackBar(content: Text(m), behavior: SnackBarBehavior.floating));
 }
 
-Future<void> openUrl(String u) async => launchUrl(Uri.parse(u), mode: LaunchMode.externalApplication);
+/// Web: même onglet (un nouvel onglet ouvert après un appel réseau est bloqué par les navigateurs). Mobile: navigateur externe.
+Future<void> openUrl(String u) async => launchUrl(Uri.parse(u), mode: kIsWeb ? LaunchMode.platformDefault : LaunchMode.externalApplication, webOnlyWindowName: '_self');
 Future<void> copy(BuildContext c, String t) async { await Clipboard.setData(ClipboardData(text: t)); if (c.mounted) c.toast('Copié'); }
 
 void refreshAll(WidgetRef ref) {

@@ -11,6 +11,8 @@ export async function reconcileDeposit(sb: SB, d: Record<string, any>) {
   if (!p.confirmed) return { status: d.status, message: "Paiement non encore confirmé" };
   const { error } = await sb.rpc("confirm_deposit", { p_reference: d.reference, p_provider_ref: p.transactionId, p_paid: p.amount });
   if (error) {
+    await sb.from("deposit_requests").update({ error: String(error.message).slice(0, 200) }).eq("reference", d.reference);
+    await sb.from("provider_events").insert({ provider: "gateway", event_type: "confirm_error", reference: d.reference, payload: { error: error.message, paid_amount: p.amount, expected: d.amount } });
     if (String(error.message).includes("DEPOSIT_CLOSED")) await sb.from("provider_events").insert({ provider: "gateway", event_type: "late_payment_on_closed_deposit", reference: d.reference, payload: p });
     return { status: d.status, message: error.message };
   }

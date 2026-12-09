@@ -19,6 +19,7 @@ Deno.serve(async (req) => {
     const pay = await gw.createPayment({ reference: dep.reference, amount: Number(dep.amount), method: provider, phone: ussd ? phone : undefined });
     await sb.rpc("mark_deposit", { p_reference: dep.reference, p_status: "en_attente", p_provider_ref: pay.transactionId, p_url: pay.url, p_error: null });
     await touchProvider(sb, "gateway");
+    await sb.from("provider_events").insert({ provider: "gateway", event_type: "deposit_created", reference: dep.reference, payload: { method: provider, ussd: !!ussd, has_url: !!pay.url, transaction_id: pay.transactionId } });
     return json({ ok: true, reference: dep.reference, fee: dep.fee, credit_amount: dep.credit_amount, credit_currency: dep.credit_currency, rate: dep.rate, payment_url: pay.url, ussd: !pay.url });
   } catch (e) {
     if (e instanceof gw.GatewayRejected) {

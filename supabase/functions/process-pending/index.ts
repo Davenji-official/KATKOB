@@ -4,6 +4,7 @@ import { admin, json, env } from "../_shared/util.ts";
 import * as gw from "../_shared/gateway.ts";
 import { reconcileDeposit, applyOutcome } from "../_shared/payments.ts";
 import { getIssuer } from "../_shared/issuer.ts";
+import { AIRTIME_REQUIRED, processAirtimeOrder } from "../_shared/airtime.ts";
 import { processIssuance, refreshCardKyc, reconcileTransfer } from "../_shared/cardflow.ts";
 
 Deno.serve(async (req) => {
@@ -37,6 +38,16 @@ Deno.serve(async (req) => {
   }
   }
 
+  if (!AIRTIME_REQUIRED.some((k) => !env(k))) {   // commandes de recharge en attente ou à vérifier
+    try {
+      const { data: os } = await sb.from("service_orders").select("reference,created_at").eq("kind", "airtime").in("status", ["en_attente", "en_traitement"]).lt("updated_at", new Date(Date.now() - 20_000).toISOString()).order("created_at").limit(15);
+      for (const o of os ?? []) {
+        try { await processAirtimeOrder(sb, o.reference); (out as any).orders = ((out as any).orders ?? 0) + 1; } catch { /* prochain passage */ }
+        if (Date.now() - new Date(o.created_at).getTime() > 2 * 3600_000) await sb.from("provider_events").insert({ provider: "services", event_type: "order_stuck", reference: o.reference, payload: {} });
+      }
+    } catch { /* ne bloque pas la tâche */ }
+  }
+  try { (out as any).splits_expired = (await sb.rpc("expire_open_splits")).data ?? 0; } catch { /* prochain passage */ }
   const issuer = getIssuer();
   if (issuer) {
     try {

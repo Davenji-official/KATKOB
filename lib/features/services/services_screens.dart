@@ -29,7 +29,7 @@ class ServicesScreen extends ConsumerWidget {
   }
 }
 
-// Recharge, facture, chargement de carte (même flux serveur)
+// Recharge (automatique) et Factures (indisponibles tant qu'aucun fournisseur autorisé n'est branché)
 class ServiceOrderScreen extends ConsumerStatefulWidget {
   final String kind;
   const ServiceOrderScreen({super.key, required this.kind});
@@ -38,71 +38,84 @@ class ServiceOrderScreen extends ConsumerStatefulWidget {
 }
 class _SvcState extends ConsumerState<ServiceOrderScreen> {
   final target = TextEditingController(), amount = TextEditingController();
-  String provider = '';
-  String cur = 'HTG';
   bool busy = false;
   String? info;
-  Map<String, List<String>> get providers => {'airtime': ['Digicel', 'Natcom'], 'bill': ['Électricité (EDH)', 'Internet', 'Eau', 'Autre'], 'card_load': ['Carte KATKOB']};
-  String get module => {'airtime': 'airtime', 'bill': 'bills', 'card_load': 'cards'}[widget.kind] ?? 'digital';
-  String get title => {'airtime': L.t('airtime'), 'bill': L.t('bills'), 'card_load': 'Charger une carte'}[widget.kind] ?? 'Service';
+  bool get isAirtime => widget.kind == 'airtime';
+  String get module => isAirtime ? 'airtime' : 'bills';
   @override
   Widget build(BuildContext context) {
     final p = ref.watch(paletteProvider);
     final st = ref.watch(settingsP).valueOrNull;
-    final list = providers[widget.kind] ?? [];
-    if (provider.isEmpty && list.isNotEmpty) provider = list.first;
-    return KPage(title: title, scroll: true, body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      StateBanner(moduleState(st, module), title),
-      Chips(list, provider, (v) => setState(() => provider = v)), const SizedBox(height: 12),
-      Chips(const ['HTG', 'USD'], cur, (v) => setState(() => cur = v)), const SizedBox(height: 12),
-      KField(target, widget.kind == 'airtime' ? 'Numéro à recharger' : widget.kind == 'bill' ? 'Référence / numéro de compte' : 'Identifiant de la carte (dernier 4 chiffres)', type: TextInputType.text, icon: Icons.tag),
-      KField(amount, L.t('amount'), type: const TextInputType.numberWithOptions(decimal: true), icon: Icons.payments_outlined),
-      KButton('Commander', loading: busy, onPressed: () async {
-        final a = num.tryParse(amount.text);
-        if (a == null || a <= 0 || target.text.trim().isEmpty) { context.toast('Renseignez la cible et le montant.'); return; }
-        setState(() { busy = true; info = null; });
-        try {
-          final r = await callFn('service-order', {'kind': widget.kind, 'provider': provider, 'target': target.text.trim(), 'amount': a, 'currency': cur});
-          info = r['ok'] == true ? '${r['message']} (réf. ${r['reference']})' : s(r['message']);
-          if (r['ok'] == true) { target.clear(); amount.clear(); }
-          refreshAll(ref); ref.invalidate(ordersP);
-        } catch (e) { info = errMsg(e); }
-        if (mounted) setState(() => busy = false);
-      }),
-      if (info != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(info!, style: TextStyle(color: p.text))),
-      const Section('Mes commandes'),
-      asyncBody(ref.watch(ordersP), (rows) {
-        final mine = rows.where((o) => o['kind'] == widget.kind).toList();
-        if (mine.isEmpty) return Text(L.t('empty'), style: TextStyle(color: p.muted));
-        return Column(children: [for (final o in mine) ListTile(contentPadding: EdgeInsets.zero, leading: Icon(o['status'] == 'confirmee' ? Icons.check_circle : o['status'] == 'echouee' ? Icons.cancel_outlined : Icons.hourglass_top, color: o['status'] == 'confirmee' ? p.positive : p.muted),
-          title: Text('${o['provider']} · ${o['target']} · ${money(o['amount'], s(o['currency']))}', style: TextStyle(color: p.text, fontSize: 13)),
-          subtitle: Text('${o['status']} · ${shortDate(o['created_at'])}${s((o['metadata'] as Map?)?['delivery_note']).isEmpty ? '' : '\n${(o['metadata'] as Map)['delivery_note']}'}', style: TextStyle(color: p.muted, fontSize: 11.5)))]);
-      }),
-      Text('\nTraitement assisté: choisissez l\'opérateur vous-même. Délai de livraison indicatif: quelques minutes à quelques heures.', style: TextStyle(color: p.muted, fontSize: 12)),
+    final ready = isAirtime && moduleState(st, 'airtime') == 'operationnel';
+    return KPage(title: isAirtime ? L.t('airtime') : L.t('bills'), scroll: true, body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (!isAirtime) KCard(child: Row(children: [Icon(Icons.info_outline, color: p.primary), const SizedBox(width: 10), Expanded(child: Text('Le paiement de factures (EDH, Internet, eau) n\'est pas encore disponible: il sera ouvert dès qu\'un fournisseur autorisé sera branché.', style: TextStyle(color: p.text)))]))
+      else ...[
+        StateBanner(moduleState(st, 'airtime'), 'Recharges'),
+        Text('Digicel et Natcom: l\'opérateur est détecté automatiquement à partir du numéro. Paiement depuis votre portefeuille HTG.', style: TextStyle(color: p.muted, fontSize: 12)),
+        const SizedBox(height: 12),
+        KField(target, 'Numéro à recharger (509XXXXXXXX)', type: TextInputType.phone, icon: Icons.phone_android),
+        KField(amount, 'Montant (HTG)', type: const TextInputType.numberWithOptions(decimal: true), icon: Icons.payments_outlined),
+        KButton('Recharger maintenant', loading: busy, onPressed: !ready ? null : () async {
+          final a = num.tryParse(amount.text);
+          if (a == null || a <= 0 || target.text.trim().isEmpty) { context.toast('Renseignez le numéro et le montant.'); return; }
+          setState(() { busy = true; info = null; });
+          try {
+            final r = await callFn('service-order', {'kind': 'airtime', 'target': target.text.trim(), 'amount': a, 'currency': 'HTG'});
+            info = s(r['message']).isEmpty ? (r['ok'] == true ? L.t('success') : 'Échec') : s(r['message']);
+            if (r['ok'] == true) { target.clear(); amount.clear(); }
+            refreshAll(ref); ref.invalidate(ordersP);
+          } catch (e) { info = errMsg(e); }
+          if (mounted) setState(() => busy = false);
+        }),
+        if (info != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(info!, style: TextStyle(color: p.text))),
+        const Section('Mes recharges'),
+        asyncBody(ref.watch(ordersP), (rows) {
+          final mine = rows.where((o) => o['kind'] == 'airtime').toList();
+          if (mine.isEmpty) return Text(L.t('empty'), style: TextStyle(color: p.muted));
+          return Column(children: [for (final o in mine) ListTile(contentPadding: EdgeInsets.zero, leading: Icon(o['status'] == 'confirmee' ? Icons.check_circle : o['status'] == 'echouee' ? Icons.cancel_outlined : Icons.hourglass_top, color: o['status'] == 'confirmee' ? p.positive : p.muted),
+            title: Text('${o['target']} · ${money(o['amount'], s(o['currency']))}', style: TextStyle(color: p.text, fontSize: 13)), subtitle: Text('${o['status'] == 'confirmee' ? 'Livrée' : o['status'] == 'echouee' ? 'Échouée (fonds libérés)' : 'En cours'} · ${shortDate(o['created_at'])}', style: TextStyle(color: p.muted, fontSize: 11.5)))]);
+        }),
+      ],
     ]));
   }
 }
 
+final _catalogP = FutureProvider.autoDispose<List>((ref) async => (await rpc('digital_catalog')) as List);
+final _purchasesP = FutureProvider.autoDispose<List>((ref) async => (await rpc('my_digital_purchases')) as List);
+
+// Produits numériques: livraison instantanée depuis le stock
 class DigitalScreen extends ConsumerWidget {
   const DigitalScreen({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = ref.watch(paletteProvider);
-    final st = ref.watch(settingsP).valueOrNull;
-    return KPage(title: 'Produits numériques', scroll: true, body: Column(children: [
-      StateBanner(moduleState(st, 'digital'), 'Marketplace'),
-      asyncBody(ref.watch(productsP), (rows) => rows.isEmpty ? Padding(padding: const EdgeInsets.all(16), child: Text('Aucun produit disponible. Le catalogue est alimenté par l\'administration après accord avec les vendeurs.', style: TextStyle(color: p.muted))) : Column(children: [
-        for (final r in rows) Padding(padding: const EdgeInsets.only(bottom: 10), child: KCard(child: Row(children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(s(r['name']), style: TextStyle(color: p.text, fontWeight: FontWeight.w700)), Text(s(r['vendor']), style: TextStyle(color: p.muted, fontSize: 12))])),
-          FilledButton(onPressed: () async {
+    Future<void> showDelivery(Map d) async {
+      String? url;
+      if (d['kind'] == 'file' && s(d['file_path']).isNotEmpty) { try { url = await sb.storage.from('digital').createSignedUrl(s(d['file_path']), 300); } catch (_) {} }
+      if (!context.mounted) return;
+      await showDialog(context: context, builder: (ctx) => AlertDialog(title: Text(s(d['name'])), content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (s(d['secret']).isNotEmpty) SelectableText(s(d['secret']), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        if (url != null) TextButton.icon(onPressed: () => openUrl(url!), icon: const Icon(Icons.download), label: const Text('Télécharger le fichier (lien valable 5 min)')),
+      ]), actions: [if (s(d['secret']).isNotEmpty) TextButton(onPressed: () => copy(ctx, s(d['secret'])), child: const Text('Copier')), FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fermer'))]));
+    }
+    return KPage(title: 'Produits numériques', scroll: true, body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      asyncBody(ref.watch(_catalogP), (rows) => rows.isEmpty ? Padding(padding: const EdgeInsets.all(16), child: Text('Aucun produit disponible pour le moment.', style: TextStyle(color: p.muted))) : Column(children: [
+        for (final r in rows.cast<Map>()) Padding(padding: const EdgeInsets.only(bottom: 10), child: KCard(child: Row(children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(s(r['name']), style: TextStyle(color: p.text, fontWeight: FontWeight.w700)), Text('${s(r['vendor'])}${s(r['description']).isEmpty ? '' : ' · ${r['description']}'}', style: TextStyle(color: p.muted, fontSize: 12)), Text(n(r['stock']) > 0 ? 'En stock' : 'Épuisé', style: TextStyle(color: n(r['stock']) > 0 ? p.positive : p.negative, fontSize: 11, fontWeight: FontWeight.w700))])),
+          FilledButton(onPressed: n(r['stock']) <= 0 ? null : () async {
+            if (!await confirmDialog(context, 'Confirmer l\'achat', '${r['name']} · ${money(r['price'], s(r['currency']))}\nLivraison immédiate, payée depuis votre portefeuille.') || !context.mounted) return;
             await guard(context, () async {
-              final res = await callFn('service-order', {'kind': 'digital', 'provider': s(r['vendor']), 'target': s(r['name']), 'amount': n(r['price']), 'currency': r['currency'], 'meta': {'product_id': s(r['id'])}});
-              if (res['ok'] != true) throw s(res['message']);
-              refreshAll(ref); ref.invalidate(ordersP);
-              if (context.mounted) context.toast(s(res['message']));
+              final d = Map<String, dynamic>.from(await rpc('purchase_digital_product', {'p_product': r['id'], 'p_idem': DateTime.now().microsecondsSinceEpoch.toString()}) as Map);
+              refreshAll(ref); ref.invalidate(_catalogP); ref.invalidate(_purchasesP);
+              await showDelivery(d);
             });
           }, child: Text(money(r['price'], s(r['currency'])))),
         ]))),
+      ])),
+      const Section('Mes achats'),
+      asyncBody(ref.watch(_purchasesP), (rows) => rows.isEmpty ? Text(L.t('empty'), style: TextStyle(color: p.muted)) : Column(children: [
+        for (final d in rows.cast<Map>()) ListTile(contentPadding: EdgeInsets.zero, leading: Icon(d['kind'] == 'file' ? Icons.insert_drive_file_outlined : Icons.key_outlined, color: p.primary), title: Text(s(d['name']), style: TextStyle(color: p.text)),
+          subtitle: Text('${money(d['price'], s(d['currency']))} · ${shortDate(d['at'])}', style: TextStyle(color: p.muted, fontSize: 11.5)), trailing: TextButton(onPressed: () => showDelivery(d), child: const Text('Afficher'))),
       ])),
     ]));
   }

@@ -68,7 +68,7 @@ class _AdminShell extends ConsumerStatefulWidget {
 class _AdminShellState extends ConsumerState<_AdminShell> with LiveRefresh<_AdminShell> {
   int section = 0;
   String filter = 'all';
-  static const names = ['Moniteur', 'Finances', 'Utilisateurs', 'Opérations', 'Vérifications', 'Parrainage', 'Tarifs & taux', 'Cartes', 'Contenu & marque', 'Équipe & sécurité', 'Prestataires', 'Journal'];
+  static const names = ['Moniteur', 'Finances', 'Utilisateurs', 'Opérations', 'Vérifications', 'Parrainage', 'Tarifs & taux', 'Cartes', 'Contenu & marque', 'Équipe & sécurité', 'Prestataires', 'Journal', 'Produits numériques'];
   @override
   void initState() { super.initState(); live(const Duration(minutes: 1), () async { try { final r = await rpc('admin_status'); if ((r as Map)['unlocked'] != true) widget.onExpired(); } catch (_) { widget.onExpired(); } }); }
   @override
@@ -86,7 +86,8 @@ class _AdminShellState extends ConsumerState<_AdminShell> with LiveRefresh<_Admi
       8 => const AdminContent(),
       9 => AdminTeam(onLock: widget.onLock),
       10 => const _Providers(),
-      _ => const _Audit(),
+      11 => const _Audit(),
+      _ => const AdminProducts(),
     };
     return Scaffold(
       backgroundColor: p.bg,
@@ -323,7 +324,7 @@ class _OrdersQueue extends ConsumerWidget {
       await guard(context, () async { await rpc('admin_fulfill_service_order', {'p_ref': o['reference'], 'p_success': ok, 'p_note': note}); ref.invalidate(_ordersQueueP); }, ok: ok ? 'Commande livrée' : 'Commande refusée, fonds libérés');
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Section('Commandes à traiter'),
+      const Section('Commandes bloquées ou à traiter (exceptions)'),
       asyncBody(ref.watch(_ordersQueueP), (rows) => rows.isEmpty ? Text('Aucune commande en attente.', style: TextStyle(color: p.muted)) : Column(children: [
         for (final o in rows) Padding(padding: const EdgeInsets.only(bottom: 8), child: KCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('${o['kind']} · ${o['provider']} · ${money(o['amount'], s(o['currency']))}', style: TextStyle(color: p.text, fontWeight: FontWeight.w800)),

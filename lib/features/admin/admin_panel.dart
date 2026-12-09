@@ -541,3 +541,72 @@ class AdminTeam extends ConsumerWidget {
     ]);
   }
 }
+
+// ============================ PRODUITS NUMÉRIQUES (stock, vendeurs, livraison instantanée) ============================
+final stockOverviewP = FutureProvider.autoDispose<List>((ref) async => (await rpc('admin_stock_overview')) as List);
+
+class AdminProducts extends ConsumerWidget {
+  const AdminProducts({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = ref.watch(paletteProvider);
+    Future<void> editProduct(Map? pr) async {
+      final vendor = TextEditingController(text: s(pr?['vendor']).isEmpty ? 'KATKOB' : s(pr?['vendor'])), name = TextEditingController(text: s(pr?['name'])), desc = TextEditingController(text: s(pr?['description'])),
+          price = TextEditingController(text: pr == null ? '' : '${pr['price']}'), vendorEmail = TextEditingController(), comm = TextEditingController(text: pr == null ? '10' : '${pr['commission']}');
+      String cur = s(pr?['currency']).isEmpty ? 'USD' : s(pr?['currency']), kind = s(pr?['kind']).isEmpty ? 'code' : s(pr?['kind']), owner = s(pr?['owner']).isEmpty ? 'katkob' : s(pr?['owner']);
+      bool avail = pr == null ? true : pr['available'] == true;
+      final ok = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, set) => AlertDialog(
+        title: Text(pr == null ? 'Nouveau produit' : 'Modifier le produit'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          TextField(controller: name, decoration: const InputDecoration(labelText: 'Nom')), TextField(controller: vendor, decoration: const InputDecoration(labelText: 'Marque / vendeur affiché')),
+          TextField(controller: desc, decoration: const InputDecoration(labelText: 'Description')), TextField(controller: price, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Prix')),
+          Wrap(spacing: 6, children: [for (final c in ['USD', 'HTG']) ChoiceChip(label: Text(c), selected: cur == c, onSelected: (_) => set(() => cur = c))]),
+          const Text('Livraison'), Wrap(spacing: 6, children: [for (final c in ['code', 'file']) ChoiceChip(label: Text(c == 'code' ? 'Code / licence' : 'Fichier'), selected: kind == c, onSelected: (_) => set(() => kind = c))]),
+          const Text('Propriétaire'), Wrap(spacing: 6, children: [for (final c in ['katkob', 'vendor']) ChoiceChip(label: Text(c == 'katkob' ? 'KATKOB' : 'Vendeur externe'), selected: owner == c, onSelected: (_) => set(() => owner = c))]),
+          if (owner == 'vendor') ...[TextField(controller: vendorEmail, decoration: const InputDecoration(labelText: 'E-mail du vendeur (compte KATKOB)')), TextField(controller: comm, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Commission KATKOB (%)'))],
+          SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Disponible à la vente'), value: avail, onChanged: (v) => set(() => avail = v)),
+        ])),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Enregistrer'))])));
+      if (ok != true || !context.mounted) return;
+      await guard(context, () async {
+        final id = await rpc('admin_upsert_product', {'p_id': pr?['id'], 'p_vendor': vendor.text.trim(), 'p_name': name.text.trim(), 'p_desc': desc.text.trim(), 'p_price': num.parse(price.text), 'p_currency': cur, 'p_available': avail});
+        String? vid;
+        if (owner == 'vendor' && vendorEmail.text.trim().isNotEmpty) {
+          final f = await rpc('admin_users_v2', {'p_search': vendorEmail.text.trim(), 'p_filter': 'all', 'p_limit': 1, 'p_offset': 0}) as List;
+          if (f.isEmpty) throw 'Vendeur introuvable: il doit avoir un compte KATKOB.';
+          vid = s((f.first as Map)['id']);
+        }
+        await rpc('admin_set_product_delivery', {'p_id': id, 'p_kind': kind, 'p_owner': owner, 'p_vendor': vid, 'p_commission': num.tryParse(comm.text) ?? 0});
+        ref.invalidate(stockOverviewP);
+      }, ok: 'Produit enregistré');
+    }
+    Future<void> addStock(Map pr) async {
+      if (pr['kind'] == 'file') {
+        final x = await ImagePicker().pickImage(source: ImageSource.gallery);
+        if (x == null || !context.mounted) return;
+        await guard(context, () async {
+          final path = '${pr['id']}/${DateTime.now().millisecondsSinceEpoch}.jpg';
+          await sb.storage.from('digital').uploadBinary(path, await x.readAsBytes(), fileOptions: const FileOptions(contentType: 'image/jpeg'));
+          await rpc('admin_add_stock', {'p_product': pr['id'], 'p_secrets': null, 'p_files': [path]}); ref.invalidate(stockOverviewP);
+        }, ok: 'Fichier ajouté au stock (image)');
+        return;
+      }
+      final c = TextEditingController();
+      final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(title: Text('Ajouter du stock — ${pr['name']}'), content: TextField(controller: c, minLines: 6, maxLines: 12, decoration: const InputDecoration(hintText: 'Un code / une licence par ligne')),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Ajouter'))]));
+      if (ok != true || !context.mounted) return;
+      await guard(context, () async { final n_ = await rpc('admin_add_stock', {'p_product': pr['id'], 'p_secrets': c.text.split('\n').map((e) => e.trim()).where((e) => e.isNotEmpty).toList(), 'p_files': null}); ref.invalidate(stockOverviewP); if (context.mounted) context.toast('$n_ unité(s) ajoutée(s)'); });
+    }
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      Text('Chaque unité de stock n\'est livrée qu\'une seule fois, instantanément, après débit du portefeuille. Les produits de vendeurs reversent le prix moins votre commission à leur portefeuille.', style: TextStyle(color: p.muted, fontSize: 12)),
+      const SizedBox(height: 10), KButton('Nouveau produit', icon: Icons.add, onPressed: () => editProduct(null)),
+      asyncBody(ref.watch(stockOverviewP), (rows) => Column(children: [
+        for (final r in rows.cast<Map>()) Padding(padding: const EdgeInsets.only(top: 10), child: KCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [Expanded(child: Text(s(r['name']), style: TextStyle(color: p.text, fontWeight: FontWeight.w800))), Text(money(r['price'], s(r['currency'])), style: TextStyle(color: p.primary, fontWeight: FontWeight.w800))]),
+          Text('${r['owner']} · ${r['kind'] == 'file' ? 'fichier' : 'code'} · stock ${r['stock']} · vendus ${r['sold']} · ${r['available'] == true ? 'en vente' : 'masqué'}', style: TextStyle(color: p.muted, fontSize: 11.5)),
+          Row(children: [TextButton(onPressed: () => addStock(r), child: const Text('Ajouter du stock')), TextButton(onPressed: () => editProduct(r), child: const Text('Modifier'))]),
+        ]))),
+      ])),
+    ]);
+  }
+}

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -149,8 +150,35 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
   String? quoteErr;
   bool busy = false;
   bool ussd = false;
-  String? lastRef, info;
+  String? lastRef, info, payUrl;
+  Timer? poll;
+  int ticks = 0;
   static const names = {'moncash': 'MonCash', 'natcash': 'NatCash'};
+  // Confirmation AUTOMATIQUE: l'application contrôle les dépôts en attente toutes les 5 s (jusqu'à 20 min) sans aucune action de l'utilisateur.
+  void startPolling() {
+    poll?.cancel(); ticks = 0;
+    poll = Timer.periodic(const Duration(seconds: 5), (t) async {
+      if (!mounted || ++ticks > 240) { t.cancel(); return; }
+      final rows = (ref.read(depositsP).valueOrNull ?? []).where((r) => ['initiee', 'en_attente', 'en_traitement'].contains(r['status'])).take(3).toList();
+      if (lastRef != null && !rows.any((r) => r['reference'] == lastRef)) rows.add({'reference': lastRef});
+      var changed = false;
+      for (final r in rows) {
+        try {
+          final x = await callFn('verify-provider-transaction', {'reference': r['reference']});
+          if (x['status'] == 'confirmee') changed = true;
+          final m = s(x['message']);
+          if (m.isNotEmpty && !m.startsWith('Paiement non encore') && mounted) setState(() => info = 'Contrôle du paiement: $m');
+        } catch (_) {}
+      }
+      ref.invalidate(depositsP);
+      if (changed && mounted) { refreshAll(ref); setState(() { info = 'Paiement confirmé: votre portefeuille a été crédité.'; payUrl = null; }); }
+      if (rows.isEmpty) t.cancel();
+    });
+  }
+  @override
+  void initState() { super.initState(); if (widget.deposit) WidgetsBinding.instance.addPostFrameCallback((_) => startPolling()); }
+  @override
+  void dispose() { poll?.cancel(); super.dispose(); }
   Future<void> doQuote() async {
     final a = num.tryParse(amount.text);
     if (a == null || a <= 0) { setState(() { quote = null; quoteErr = null; }); return; }
@@ -169,8 +197,10 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
           : {'provider': provider, 'amount': a, 'currency': 'HTG', 'phone': phone.text.trim(), 'source_currency': wallet});
       if (r['ok'] == true) {
         lastRef = s(r['reference']);
-        info = widget.deposit ? 'Demande créée. Terminez le paiement chez le prestataire puis touchez « Vérifier ».' : (s(r['message']).isEmpty ? 'Retrait confirmé.' : s(r['message']));
-        if (widget.deposit && r['ussd'] == true) info = 'Une invite de paiement a été envoyée sur votre téléphone. Validez-la, puis touchez « Vérifier le paiement ».';
+        info = widget.deposit ? 'Demande créée. Terminez le paiement: votre solde sera crédité automatiquement dès sa confirmation.' : (s(r['message']).isEmpty ? 'Retrait confirmé.' : s(r['message']));
+        payUrl = s(r['payment_url']).isEmpty ? null : s(r['payment_url']);
+        if (widget.deposit) startPolling();
+        if (widget.deposit && r['ussd'] == true) info = 'Une invite de paiement a été envoyée sur votre téléphone (${phone.text.trim()}). Validez-la avec votre code: le solde sera crédité automatiquement.';
         if (widget.deposit && s(r['payment_url']).isNotEmpty) await openUrl(s(r['payment_url']));
         if (s(r['message']).isNotEmpty) info = s(r['message']);
         refreshAll(ref);
@@ -225,12 +255,13 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
       ])),
       const SizedBox(height: 14),
       KButton(dep ? 'Créer le dépôt' : 'Demander le retrait', loading: busy, onPressed: submit),
-      if (dep && lastRef != null) ...[const SizedBox(height: 8), KButton('Vérifier le paiement', secondary: true, icon: Icons.sync, onPressed: busy ? null : verify)],
+      if (dep && payUrl != null) ...[const SizedBox(height: 8), KButton('Ouvrir la page de paiement', secondary: true, icon: Icons.open_in_new, onPressed: () => openUrl(payUrl!))],
+      if (dep && poll != null && poll!.isActive) Padding(padding: const EdgeInsets.only(top: 10), child: Row(children: [const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)), const SizedBox(width: 10), Expanded(child: Text('Vérification automatique en cours…', style: TextStyle(color: p.muted, fontSize: 12)))])),
       if (info != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(info!, style: TextStyle(color: p.text))),
       Section('Mes demandes'),
       asyncBody(hist, (rows) => rows.isEmpty ? Text(L.t('empty'), style: TextStyle(color: p.muted)) : Column(children: [
         for (final r in rows) ListTile(contentPadding: EdgeInsets.zero, title: Text('${names[r['provider']] ?? r['provider']} · ${money(r['amount'], s(r['currency']))}', style: TextStyle(color: p.text)), subtitle: Text('${r['status']} · ${shortDate(r['created_at'])}', style: TextStyle(color: p.muted, fontSize: 12)),
-          trailing: dep && r['status'] != 'confirmee' && r['status'] != 'echouee' ? TextButton(onPressed: () { setState(() => lastRef = s(r['reference'])); verify(); }, child: const Text('Vérifier')) : null),
+          trailing: Text(s(r['status']) == 'confirmee' ? 'Confirmé' : s(r['status']) == 'echouee' ? 'Échoué' : 'En attente', style: TextStyle(color: s(r['status']) == 'confirmee' ? p.positive : s(r['status']) == 'echouee' ? p.negative : p.muted, fontWeight: FontWeight.w700, fontSize: 12))),
       ])),
     ]));
   }

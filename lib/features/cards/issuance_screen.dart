@@ -9,7 +9,7 @@ import 'cards_screen.dart' show newIdem;
 
 const _reasonText = {
   'ACCOUNT_RESTRICTED': 'Votre compte est restreint.',
-  'KYC_REQUIRED': 'Votre identité doit être vérifiée et approuvée avant de créer une carte.',
+  'KYC_REQUIRED': 'Votre identité doit être APPROUVÉE par notre équipe avant de créer une carte.',
   'CARD_KYC_REQUIRED': 'Votre dossier carte doit être complété et approuvé.',
   'CREATION_DISABLED': 'La création de cartes est temporairement désactivée.',
   'CARD_LIMIT_REACHED': 'Vous avez atteint le nombre maximal de cartes.',
@@ -91,7 +91,7 @@ class _IssState extends ConsumerState<CardIssuanceScreen> {
           row('Crédité sur la carte', money(x['card_credit'], 'USD')),
         ])),
         const SizedBox(height: 12),
-        for (final r in reasons) Padding(padding: const EdgeInsets.only(bottom: 6), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Icon(Icons.info_outline, color: p.negative, size: 18), const SizedBox(width: 8), Expanded(child: Text(r == 'INSUFFICIENT_FUNDS' ? 'Il manque ${money(x['missing'], 'USD')} dans votre portefeuille USD.' : (_reasonText[r] ?? r), style: TextStyle(color: p.text, fontSize: 13)))])),
+        for (final r in reasons) Padding(padding: const EdgeInsets.only(bottom: 6), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Icon(Icons.info_outline, color: p.negative, size: 18), const SizedBox(width: 8), Expanded(child: Text(r == 'INSUFFICIENT_FUNDS' ? 'Il manque ${money(x['missing'], 'USD')} dans votre portefeuille USD.' : (r == 'KYC_REQUIRED' ? '${_reasonText[r]} Statut actuel: ${x['kyc_status']}. Un envoi de documents ne suffit pas: il faut la décision « approuvé ».' : (_reasonText[r] ?? r)), style: TextStyle(color: p.text, fontSize: 13)))])),
         if (reasons.contains('KYC_REQUIRED')) KButton('Vérifier mon identité', secondary: true, icon: Icons.badge_outlined, onPressed: () => context.push('/kyc')),
         if (reasons.contains('INSUFFICIENT_FUNDS')) ...[const SizedBox(height: 8), KButton('Déposer des fonds', secondary: true, icon: Icons.south_west, onPressed: () => context.push('/deposit'))],
         const SizedBox(height: 10),
@@ -150,6 +150,13 @@ class _CardKycState extends ConsumerState<_CardKycStep> {
   Widget build(BuildContext context) {
     final p = ref.watch(paletteProvider);
     final k = ref.watch(cardKycP).valueOrNull;
+    final mainKyc = s(ref.watch(profileP).valueOrNull?['kyc_status']);
+    if (mainKyc != 'verifie') {
+      return KCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [Icon(Icons.badge_outlined, color: p.primary), const SizedBox(width: 10), Expanded(child: Text('Votre identité n\'est pas encore approuvée (statut: ${mainKyc.isEmpty ? 'non vérifié' : mainKyc}). Envoyez vos documents dans « Vérification d\'identité » et attendez l\'approbation de l\'équipe: le dossier carte s\'ouvre ensuite automatiquement.', style: TextStyle(color: p.text, fontSize: 13)))]),
+        const SizedBox(height: 10), KButton('Ouvrir la vérification d\'identité', secondary: true, icon: Icons.arrow_forward, onPressed: () => context.push('/kyc')),
+      ]));
+    }
     final status = s(k?['provider_status']).isEmpty ? 'non_soumis' : s(k?['provider_status']);
     if (status == 'en_cours') {
       return KCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

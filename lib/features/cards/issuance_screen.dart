@@ -218,7 +218,7 @@ Future<void> send() async {
       Chips(types.keys.toList(), idType, (v) => setState(() => idType = v), labelOf: (v) => types[v]!),
       const SizedBox(height: 12),
       KField(idNumber, 'Numéro de la pièce', icon: Icons.badge_outlined), KField(line1, 'Adresse', icon: Icons.home_outlined), KField(city, 'Ville', icon: Icons.location_city),
-      KField(state, 'Département', icon: Icons.map_outlined), KField(postal, 'Code postal (facultatif)', icon: Icons.markunread_mailbox_outlined), KField(birthPlace, 'Lieu de naissance', icon: Icons.place_outlined),
+      KField(state, 'Département', icon: Icons.map_outlined), KField(postal, 'Code postal (obligatoire)', icon: Icons.markunread_mailbox_outlined), KField(birthPlace, 'Lieu de naissance', icon: Icons.place_outlined),
       KField(occupation, 'Profession (ex. commerçant, étudiant)', icon: Icons.work_outline),
       Text('Situation professionnelle', style: TextStyle(color: p.muted, fontSize: 12)), const SizedBox(height: 6),
       Chips(const ['employed', 'self_employed', 'student', 'unemployed', 'retired'], employment, (v) => setState(() => employment = v), labelOf: (v) => {'employed': 'Salarié', 'self_employed': 'Indépendant', 'student': 'Étudiant', 'unemployed': 'Sans emploi', 'retired': 'Retraité'}[v]!),

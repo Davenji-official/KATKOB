@@ -69,6 +69,7 @@ class _IssState extends ConsumerState<CardIssuanceScreen> {
     final reasons = x == null ? <String>[] : (x['reasons'] as List).map((e) => '$e').toList();
     Widget row(String a, String b, {bool bold = false}) => Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(a, style: TextStyle(color: bold ? p.text : p.muted, fontWeight: bold ? FontWeight.w800 : FontWeight.w400)), Text(b, style: TextStyle(color: p.text, fontWeight: bold ? FontWeight.w800 : FontWeight.w600, fontSize: bold ? 18 : 14))]));
     final needKyc = reasons.contains('CARD_KYC_REQUIRED');
+    final cardKycApproved = s(ref.watch(cardKycP).valueOrNull?['provider_status']) == 'approuve';   // dossier approuvé: plus aucun formulaire
     return KPage(title: 'Nouvelle carte', scroll: true, body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       StateBanner(moduleState(st, 'cards'), 'Cartes'),
       const _KycSteps(),
@@ -78,7 +79,12 @@ class _IssState extends ConsumerState<CardIssuanceScreen> {
       else Text('Carte virtuelle ${brand == 'visa' ? 'Visa' : 'Mastercard'} en dollars (USD)', style: TextStyle(color: p.muted, fontSize: 12)),
       const SizedBox(height: 8),
       if (err != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(err!, style: TextStyle(color: p.negative, fontSize: 12))),
-      if (needKyc || (x == null && err != null)) _CardKycStep(onChanged: load),
+      if (!cardKycApproved && (needKyc || (x == null && err != null))) _CardKycStep(onChanged: load),
+      if (cardKycApproved && x == null && err != null) ...[
+        KButton('Réessayer', secondary: true, icon: Icons.refresh, onPressed: load),
+        const SizedBox(height: 8),
+        KButton('Déposer des fonds', secondary: true, icon: Icons.south_west, onPressed: () => context.push('/deposit')),
+      ],
       if (x != null && !needKyc) ...[
         KCard(child: Column(children: [
           row('Votre carte n°', '${x['ordinal']}'),

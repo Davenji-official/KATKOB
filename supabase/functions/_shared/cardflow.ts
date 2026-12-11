@@ -35,7 +35,11 @@ export async function processIssuance(sb: SB, issuer: HttpCardIssuer, reference:
   if (["creation_echouee", "annulee", "financement_annule"].includes(r.status)) return { ok: false, status: r.status, message: "Demande clôturée." };
 
   if (!r.submitted) {
-    const { data: kyc } = await sb.from("card_kyc_profiles").select("provider_status,provider_customer_id").eq("user_id", r.user_id).maybeSingle();
+    let { data: kyc } = await sb.from("card_kyc_profiles").select("provider_status,provider_customer_id").eq("user_id", r.user_id).maybeSingle();
+    if (kyc && (kyc.provider_status !== "approuve" || !kyc.provider_customer_id)) {   // l'approbation a pu arriver chez le fournisseur sans être synchronisée: on consulte le statut RÉEL
+      try { await refreshCardKyc(sb, issuer, r.user_id); } catch { /* indisponible: on garde l'état local */ }
+      ({ data: kyc } = await sb.from("card_kyc_profiles").select("provider_status,provider_customer_id").eq("user_id", r.user_id).maybeSingle());
+    }
     if (kyc?.provider_status !== "approuve" || !kyc.provider_customer_id) { await sb.rpc("issuance_creation_failed", { p_ref: reference, p_error: "Vérification carte non approuvée" }); return { ok: false, status: "creation_echouee", message: "Vérification carte requise. Aucun frais prélevé." }; }
     try {   // liquidités du compte marchand chez l'émetteur
       const need = Number(r.initial_funding) + Number(env("ISSUER_BALANCE_BUFFER_USD") || "5");
@@ -65,7 +69,7 @@ export async function refreshCardKyc(sb: SB, issuer: HttpCardIssuer, userId: str
   const { data: p } = await sb.from("profiles").select("email").eq("id", userId).single();
   const r = await issuer.kycStatus(p!.email);
   if (r.status === "approuve" && r.customerId) await sb.rpc("card_kyc_set_status", { p_user: userId, p_status: "approuve", p_customer: r.customerId, p_error: null });
-  else if (r.status === "refuse") await sb.rpc("card_kyc_set_status", { p_user: userId, p_status: "refuse", p_customer: null, p_error: "Dossier refusé par l'émetteur" });
+  else if (r.status === "refuse") await sb.rpc("card_kyc_set_status", { p_user: userId, p_status: "refuse", p_customer: null, p_error: "Dossier refusé par le fournisseur" + (r.raw ? ` (${r.raw})` : "") });
   return { ok: true, status: r.status };
 }
 

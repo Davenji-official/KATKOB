@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/api.dart';
+import '../../core/config.dart';
 import '../../core/providers.dart';
 import '../../shared/brand.dart';
 import '../../shared/ui.dart';
@@ -26,7 +27,7 @@ class CardIssuanceScreen extends ConsumerStatefulWidget {
 class _IssState extends ConsumerState<CardIssuanceScreen> {
   String brand = 'visa';
   M? q;
-  String? err, result;
+  String? err, result, errRaw;
   bool busy = false;
   String idem = newIdem();
   @override
@@ -39,11 +40,11 @@ class _IssState extends ConsumerState<CardIssuanceScreen> {
   Future<void> load() async {
     final bs = brands();
     if (!bs.contains(brand)) brand = bs.first;
-    setState(() { err = null; });
+    setState(() { err = null; errRaw = null; });
     try {
       final r = await rpc('issuance_quote', {'p_brand': brand, 'p_kind': 'virtual'});
       if (mounted) setState(() => q = Map<String, dynamic>.from(r as Map));
-    } catch (e) { if (mounted) setState(() { err = errMsg(e); q = null; }); }
+    } catch (e) { if (mounted) setState(() { err = errMsg(e); errRaw = rawErr(e); q = null; }); }
   }
   Future<void> submit() async {
     final x = q!;
@@ -79,6 +80,7 @@ class _IssState extends ConsumerState<CardIssuanceScreen> {
       else Text('Carte virtuelle ${brand == 'visa' ? 'Visa' : 'Mastercard'} en dollars (USD)', style: TextStyle(color: p.muted, fontSize: 12)),
       const SizedBox(height: 8),
       if (err != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(err!, style: TextStyle(color: p.negative, fontSize: 12))),
+      if (err != null && errRaw != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: SelectableText('Détail technique: $errRaw\nServeur: ${Uri.tryParse(Env.url)?.host ?? 'inconnu'}', style: TextStyle(color: p.muted, fontSize: 10.5))),
       if (!cardKycApproved && (needKyc || (x == null && err != null))) _CardKycStep(onChanged: load),
       if (cardKycApproved && x == null && err != null) ...[
         KButton('Réessayer', secondary: true, icon: Icons.refresh, onPressed: load),

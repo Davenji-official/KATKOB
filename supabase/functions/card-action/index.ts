@@ -43,7 +43,7 @@ async function kycSubmit(sb: SB, issuer: HttpCardIssuer, userId: string) {
   const params: Record<string, string> = {
     first_name: first, last_name: last, id_number: String(k.id_number ?? ""), email: String(p.email ?? ""), phone_number: digits, date_of_birth: String(p.birth_date ?? ""), dial_code: "+509",
     line1: String(k.line1 ?? ""), state: String(k.state ?? ""), postal_code: String(k.postal_code ?? "") || "0000", city: String(k.city ?? ""), country: "HTI", id_type: k.id_type,
-    occupation: String(k.occupation ?? ""), employment_status: String(k.employment_status ?? ""), account_purpose: String(k.account_purpose ?? ""), annual_salary: String(k.annual_salary ?? ""),
+    occupation: String(k.occupation ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, ""), employment_status: String(k.employment_status ?? ""), account_purpose: String(k.account_purpose ?? ""), annual_salary: String(k.annual_salary ?? ""),
     expected_monthly_volume: String(k.expected_monthly_volume ?? ""), place_of_birth: String(k.place_of_birth ?? ""),
   };
   // ZiiroPay déclare tous ces champs obligatoires: on les contrôle avant d'envoyer (message précis au client, aucun appel inutile).

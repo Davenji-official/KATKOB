@@ -73,6 +73,12 @@ const _codes = <String, String>{
   'FUNDING_EXCEEDS_PRICE': 'La recharge incluse ne peut pas dépasser le prix.',
 };
 
+/// Texte technique brut (code + message + détails) pour le diagnostic.
+String rawErr(Object e) {
+  if (e is PostgrestException) return '${e.code ?? '-'} · ${e.message}${e.details == null ? '' : ' · ${e.details}'}${e.hint == null ? '' : ' · ${e.hint}'}';
+  return '$e';
+}
+
 String errMsg(Object e) {
   var m = e.toString();
   if (e is PostgrestException) m = e.message;

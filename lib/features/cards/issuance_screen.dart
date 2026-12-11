@@ -122,30 +122,74 @@ class _CardKycState extends ConsumerState<_CardKycStep> {
       occupation = TextEditingController(), purpose = TextEditingController(text: 'Achats en ligne'), salary = TextEditingController(), volume = TextEditingController(), birthPlace = TextEditingController();
   bool busy = false;
   String? msg;
-  Future<void> send() async {
-    setState(() { busy = true; msg = null; });
-    try {
-      await rpc('save_card_kyc_profile', {
-        'p_id_type': idType, 'p_id_number': idNumber.text.trim(), 'p_line1': line1.text.trim(), 'p_city': city.text.trim(), 'p_state': state.text.trim(), 'p_postal': postal.text.trim().isEmpty ? '0000' : postal.text.trim(),
-        'p_occupation': occupation.text.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '_'), 'p_employment': employment, 'p_purpose': purpose.text.trim(), 'p_salary': salary.text.trim(), 'p_volume': volume.text.trim(), 'p_birth_place': birthPlace.text.trim(),
-      });
-      final r = await callFn('card-action', {'action': 'kyc_submit'});
-      msg = s(r['message']).isEmpty ? (r['ok'] == true ? 'Dossier transmis.' : 'Échec') : s(r['message']);
-      ref.invalidate(cardKycP);
-      await widget.onChanged();
-    } catch (e) { msg = errMsg(e); }
-    if (mounted) setState(() => busy = false);
+Future<void> send() async {
+  final requiredFields = <String, String>{
+    'Numéro de pièce': idNumber.text,
+    'Adresse': line1.text,
+    'Ville': city.text,
+    'Département': state.text,
+    'Code postal': postal.text,
+    'Lieu de naissance': birthPlace.text,
+    'Profession': occupation.text,
+    'Usage prévu': purpose.text,
+    'Revenu annuel': salary.text,
+    'Volume mensuel': volume.text,
+  };
+
+  final missing = requiredFields.entries
+      .where((e) => e.value.trim().isEmpty)
+      .map((e) => e.key)
+      .toList();
+
+  if (missing.isNotEmpty) {
+    setState(() {
+      msg = 'Informations manquantes : ${missing.join(', ')}';
+    });
+    return;
   }
-  Future<void> refresh() async {
-    setState(() { busy = true; msg = null; });
-    try {
-      final r = await callFn('card-action', {'action': 'kyc_status'});
-      msg = r['status'] == 'approuve' ? 'Dossier approuvé.' : (r['status'] == 'refuse' ? 'Dossier refusé.' : 'Toujours en cours d\'examen.');
-      ref.invalidate(cardKycP);
-      await widget.onChanged();
-    } catch (e) { msg = errMsg(e); }
-    if (mounted) setState(() => busy = false);
+
+  setState(() {
+    busy = true;
+    msg = null;
+  });
+
+  try {
+    await rpc('save_card_kyc_profile', {
+      'p_id_type': idType,
+      'p_id_number': idNumber.text.trim(),
+      'p_line1': line1.text.trim(),
+      'p_city': city.text.trim(),
+      'p_state': state.text.trim(),
+      'p_postal': postal.text.trim(),
+      'p_occupation': occupation.text
+          .trim()
+          .toLowerCase()
+          .replaceAll(RegExp(r'\s+'), '_'),
+      'p_employment': employment,
+      'p_purpose': purpose.text.trim(),
+      'p_salary': salary.text.trim(),
+      'p_volume': volume.text.trim(),
+      'p_birth_place': birthPlace.text.trim(),
+    });
+
+    final r = await callFn('card-action', {
+      'action': 'kyc_submit',
+    });
+
+    msg = s(r['message']).isEmpty
+        ? (r['ok'] == true ? 'Dossier transmis.' : 'Échec')
+        : s(r['message']);
+
+    ref.invalidate(cardKycP);
+    await widget.onChanged();
+  } catch (e) {
+    msg = errMsg(e);
   }
+
+  if (mounted) {
+    setState(() => busy = false);
+  }
+}
   @override
   Widget build(BuildContext context) {
     final p = ref.watch(paletteProvider);

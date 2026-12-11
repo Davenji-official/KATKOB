@@ -205,7 +205,16 @@ Future<void> send() async {
     if (status == 'en_cours') {
       return KCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [Icon(Icons.hourglass_top, color: p.primary), const SizedBox(width: 10), Expanded(child: Text('Votre dossier carte est en cours d\'examen. Vous serez notifié dès la décision.', style: TextStyle(color: p.text)))]),
-        const SizedBox(height: 10), KButton('Vérifier le statut', secondary: true, icon: Icons.sync, loading: busy, onPressed: refresh),
+        const SizedBox(height: 10), KButton(
+  'Actualiser l’affichage',
+  secondary: true,
+  icon: Icons.sync,
+  loading: busy,
+  onPressed: () {
+    ref.invalidate(cardKycP);
+    widget.onChanged();
+  },
+),
         if (msg != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(msg!, style: TextStyle(color: p.muted))),
       ]));
     }

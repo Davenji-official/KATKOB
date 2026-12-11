@@ -53,3 +53,6 @@ grant execute on function issuance_quote(text,text) to authenticated, service_ro
 -- update card_kyc_profiles set provider_status='non_soumis', error=null where user_id=(select id from profiles where email='client@exemple.com');
 -- Voir les erreurs techniques ZiiroPay récentes:
 -- select created_at, event_type, payload from provider_events where provider='card_issuer' order by created_at desc limit 20;
+
+-- Vérifier que la bonne version est active (doit renvoyer FALSE: aucune exception levée pour KYC/solde):
+-- select pg_get_functiondef('issuance_quote(text,text)'::regprocedure) ilike '%raise exception ''INSUFFICIENT_FUNDS''%' as ancienne_version;

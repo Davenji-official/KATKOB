@@ -32,7 +32,7 @@ Deno.serve(async (req) => {
         const { data: r } = await sb.from("card_issuance_requests").select("*").eq("reference", ref).single();
         await completeIssuance(sb, issuer, r, cardId);
       }
-    } else if (ev.event === "virtualcard.withdrawal.success" || ev.event === "virtualcard.transaction.declined.terminated") {
+    } else if (ev.event === "virtualcard.withdrawal.success" || ev.event === "virtualcard.crossborder.fee" || ev.event === "virtualcard.transaction.declined.terminated") {
       const { data: card } = await sb.from("cards").select("*").eq("issuer_card_token", cardId).maybeSingle();
       if (card) {
         const d = await issuer.details(cardId);                                   // vérité = solde et statut réels

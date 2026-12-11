@@ -5,34 +5,62 @@ import { processIssuance, refreshCardKyc } from "../_shared/cardflow.ts";
 type SB = ReturnType<typeof admin>;
 const bytesToB64 = (b: Uint8Array) => { let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
 
+const REQUIRED_LABELS: Record<string, string> = { first_name: "prénom", last_name: "nom", id_number: "numéro de la pièce", email: "e-mail", phone_number: "téléphone", date_of_birth: "date de naissance", line1: "adresse", state: "département", postal_code: "code postal", city: "ville", occupation: "profession", employment_status: "situation professionnelle", account_purpose: "usage prévu", annual_salary: "revenu annuel", expected_monthly_volume: "volume mensuel prévu", place_of_birth: "lieu de naissance" };
+
+async function logIssuerError(sb: SB, stage: string, e: unknown) {
+  const msg = String(e).slice(0, 300);
+  try { await sb.from("provider_events").insert({ provider: "card_issuer", event_type: stage, reference: null, payload: { error: msg } }); } catch { /* journal best-effort */ }
+  await touchProvider(sb, "card_issuer", msg);
+}
+
+/** Étape "Vérification par le fournisseur": soumet le dossier carte, ou se synchronise s'il existe déjà chez ZiiroPay. */
 async function kycSubmit(sb: SB, issuer: HttpCardIssuer, userId: string) {
   const { data: p } = await sb.from("profiles").select("full_name,email,phone,birth_date,kyc_status").eq("id", userId).single();
   const { data: k } = await sb.from("card_kyc_profiles").select("*").eq("user_id", userId).maybeSingle();
-  if (p?.kyc_status !== "verifie") return { ok: false, message: "Votre identité doit d'abord être approuvée." };
-  if (!k) return { ok: false, message: "Complétez d'abord le formulaire carte." };
+  if (p?.kyc_status !== "verifie") return { ok: false, status: "identite_requise", message: p?.kyc_status === "en_cours" ? "Votre identité est en attente d'approbation par l'équipe KATKOB." : "Votre identité doit d'abord être approuvée." };
+  if (!k) return { ok: false, status: "formulaire_requis", message: "Complétez d'abord le formulaire carte." };
   if (k.provider_status === "approuve") return { ok: true, status: "approuve" };
-  if (k.provider_status === "en_cours") return { ok: true, status: "en_cours", message: "Dossier déjà transmis." };
+  if (k.provider_status === "en_cours") {   // déjà transmis: on consulte le statut réel au lieu de répondre à l'aveugle
+    try { const r = await refreshCardKyc(sb, issuer, userId); return { ok: true, status: r.status === "inconnu" ? "en_cours" : r.status, message: r.status === "approuve" ? "Votre vérification fournisseur est approuvée." : "Votre dossier est en cours d'examen chez le fournisseur." }; }
+    catch (e) { await logIssuerError(sb, "kyc_status_error", e); return { ok: true, status: "en_cours", message: "Votre dossier est en cours d'examen." }; }
+  }
   if (!ID_TYPES.includes(k.id_type)) return { ok: false, message: "Type de pièce invalide." };
+
+  // Le client a peut-être déjà un dossier chez ZiiroPay (e-mail identique): on le récupère au lieu de le recréer.
+  try {
+    const st = await issuer.kycStatus(p.email);
+    if (st.status === "approuve" && st.customerId) { await sb.rpc("card_kyc_set_status", { p_user: userId, p_status: "approuve", p_customer: st.customerId, p_error: null }); return { ok: true, status: "approuve", message: "Votre vérification fournisseur est approuvée." }; }
+    if (st.status === "en_cours") { await sb.rpc("card_kyc_set_status", { p_user: userId, p_status: "en_cours", p_customer: null, p_error: null }); return { ok: true, status: "en_cours", message: "Votre dossier est déjà en cours d'examen chez le fournisseur." }; }
+  } catch (e) { await logIssuerError(sb, "kyc_status_error", e); /* statut illisible: on tente la soumission */ }
+
   const { data: doc } = await sb.from("kyc_documents").select("storage_path").eq("user_id", userId).eq("kind", "id_front").order("created_at", { ascending: false }).limit(1).maybeSingle();
-  if (!doc) return { ok: false, message: "Document d'identité introuvable. Renvoyez votre pièce dans Vérification d'identité." };
+  if (!doc) return { ok: false, status: "document_requis", message: "Document d'identité introuvable. Renvoyez votre pièce dans Vérification d'identité." };
   const dl = await sb.storage.from("kyc").download(doc.storage_path);
   if (dl.error || !dl.data) return { ok: false, message: "Lecture du document impossible." };
   const img = bytesToB64(new Uint8Array(await dl.data.arrayBuffer()));
-  const parts = String(p.full_name).trim().split(/\s+/); const first = parts.shift() ?? ""; const last = parts.join(" ") || first;
+  const parts = String(p.full_name ?? "").trim().split(/\s+/).filter(Boolean); const first = parts.shift() ?? ""; const last = parts.join(" ") || first;
   let digits = String(p.phone ?? "").replace(/\D/g, ""); if (digits.length === 8) digits = "509" + digits;
   const params: Record<string, string> = {
-    first_name: first, last_name: last, id_number: k.id_number, email: p.email, phone_number: digits, date_of_birth: String(p.birth_date), dial_code: "+509",
-    line1: k.line1, state: k.state ?? "", postal_code: k.postal_code ?? "", city: k.city, country: "HTI", id_type: k.id_type,
-    occupation: k.occupation ?? "", employment_status: k.employment_status ?? "", account_purpose: k.account_purpose ?? "", annual_salary: k.annual_salary ?? "",
-    expected_monthly_volume: k.expected_monthly_volume ?? "", place_of_birth: k.place_of_birth ?? "",
+    first_name: first, last_name: last, id_number: String(k.id_number ?? ""), email: String(p.email ?? ""), phone_number: digits, date_of_birth: String(p.birth_date ?? ""), dial_code: "+509",
+    line1: String(k.line1 ?? ""), state: String(k.state ?? ""), postal_code: String(k.postal_code ?? "") || "0000", city: String(k.city ?? ""), country: "HTI", id_type: k.id_type,
+    occupation: String(k.occupation ?? ""), employment_status: String(k.employment_status ?? ""), account_purpose: String(k.account_purpose ?? ""), annual_salary: String(k.annual_salary ?? ""),
+    expected_monthly_volume: String(k.expected_monthly_volume ?? ""), place_of_birth: String(k.place_of_birth ?? ""),
   };
+  // ZiiroPay déclare tous ces champs obligatoires: on les contrôle avant d'envoyer (message précis au client, aucun appel inutile).
+  const missing = Object.keys(REQUIRED_LABELS).filter((f) => !String(params[f] ?? "").trim());
+  if (missing.length) return { ok: false, status: "formulaire_requis", message: "Champs manquants: " + missing.map((f) => REQUIRED_LABELS[f]).join(", ") + "." };
   try {
     await issuer.kycSubmit(params, img);
     await sb.rpc("card_kyc_set_status", { p_user: userId, p_status: "en_cours", p_customer: null, p_error: null });
-    return { ok: true, status: "en_cours", message: "Dossier transmis. La décision peut prendre un moment." };
+    try { await refreshCardKyc(sb, issuer, userId); } catch { /* la décision peut prendre un moment */ }
+    const { data: now } = await sb.from("card_kyc_profiles").select("provider_status").eq("user_id", userId).single();
+    return now?.provider_status === "approuve"
+      ? { ok: true, status: "approuve", message: "Votre vérification fournisseur est approuvée." }
+      : { ok: true, status: now?.provider_status ?? "en_cours", message: "Votre dossier a été transmis au fournisseur. Il est en cours d'examen." };
   } catch (e) {
-    if (e instanceof IssuerRejected) { await sb.rpc("card_kyc_set_status", { p_user: userId, p_status: "refuse", p_customer: null, p_error: e.message }); return { ok: false, status: "refuse", message: "Dossier refusé: " + e.message }; }
-    return { ok: false, message: "Transmission impossible pour le moment. Réessayez." };
+    if (e instanceof IssuerRejected) { await sb.rpc("card_kyc_set_status", { p_user: userId, p_status: "refuse", p_customer: null, p_error: e.message }); return { ok: false, status: "refuse", message: "Votre dossier nécessite une correction: " + e.message }; }
+    await logIssuerError(sb, "kyc_submit_error", e);   // clé API invalide, URL trop longue, panne...: PAS un refus du client
+    return { ok: false, status: "erreur_technique", message: "Transmission impossible pour le moment (problème technique, votre dossier n'est pas refusé). Réessayez plus tard." };
   }
 }
 

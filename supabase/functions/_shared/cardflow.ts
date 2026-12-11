@@ -43,7 +43,7 @@ export async function processIssuance(sb: SB, issuer: HttpCardIssuer, reference:
     if (kyc?.provider_status !== "approuve" || !kyc.provider_customer_id) { await sb.rpc("issuance_creation_failed", { p_ref: reference, p_error: "Vérification carte non approuvée" }); return { ok: false, status: "creation_echouee", message: "Vérification carte requise. Aucun frais prélevé." }; }
     try {   // liquidités du compte marchand chez l'émetteur
       const need = Number(r.initial_funding) + Number(env("ISSUER_BALANCE_BUFFER_USD") || "5");
-      if (await issuer.mainBalance() < need) { await touchProvider(sb, "card_issuer", "Liquidités insuffisantes pour créer une carte"); return { ok: true, status: "paiement_reserve", message: "Votre demande est en file d'attente. Elle sera traitée dès que possible." }; }
+      if (!issuer.isSandbox && await issuer.mainBalance() < need) { await touchProvider(sb, "card_issuer", "Liquidités insuffisantes pour créer une carte"); return { ok: true, status: "paiement_reserve", message: "Votre demande est en file d'attente. Elle sera traitée dès que possible." }; }
     } catch { return { ok: true, status: "paiement_reserve", message: "Service momentanément indisponible. Votre demande est en file d'attente." }; }
     const { data: prof } = await sb.from("profiles").select("full_name").eq("id", r.user_id).single();
     const { data: got } = await sb.rpc("issuance_mark_submitted", { p_ref: reference });

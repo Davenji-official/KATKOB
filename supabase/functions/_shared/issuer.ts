@@ -16,12 +16,17 @@ export class HttpCardIssuer {
   private base = env("ISSUER_BASE_URL").replace(/\/+$/, "");
   private key = env("ISSUER_PUBLIC_KEY");
   private sandbox = (env("ISSUER_MODE") || "live").toLowerCase() === "sandbox";
+  /** true = environnement de test ZiiroPay (aucun argent réel). */
+  get isSandbox() { return this.sandbox; }
 
   private async call(method: "GET" | "POST", path: string, params: Record<string, string | number> = {}, body?: unknown, form?: Record<string, string>): Promise<Resp> {
     const u = new URL(`${this.base}/${path}`);
     u.searchParams.set("public_key", this.key);
     for (const [k, v] of Object.entries(params)) u.searchParams.set(k, String(v));
+    // Doc: "sandbox" pour tester, paramètre omis en production (page KYC). Les pages cartes indiquent "Defaults to sandbox":
+    // si ZiiroPay confirme qu'il faut envoyer mode=live pour les cartes, définir le secret ISSUER_LIVE_MODE_PARAM=live.
     if (this.sandbox) u.searchParams.set("mode", "sandbox");
+    else if (env("ISSUER_LIVE_MODE_PARAM")) u.searchParams.set("mode", env("ISSUER_LIVE_MODE_PARAM"));
     const headers: Record<string, string> = { Accept: "application/json" };
     let payload: string | undefined;
     if (form) { headers["Content-Type"] = "application/x-www-form-urlencoded"; payload = new URLSearchParams(form).toString(); }

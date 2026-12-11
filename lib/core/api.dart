@@ -81,7 +81,8 @@ String errMsg(Object e) {
     final d = e.details;
     m = d is Map && d['message'] != null ? '${d['message']}' : '${d ?? e.reasonPhrase ?? e.status}';
   }
-  for (final k in _codes.keys) {
+  final keys = _codes.keys.toList()..sort((a, b) => b.length.compareTo(a.length));   // code le plus précis d'abord (CARD_KYC_REQUIRED avant KYC_REQUIRED)
+  for (final k in keys) {
     if (m.contains(k)) return _codes[k]!;
   }
   return m;

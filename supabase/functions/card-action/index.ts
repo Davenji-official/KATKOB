@@ -1,6 +1,6 @@
-import { authUser, admin, json, preflight, configRequired, moduleState, missingEnv, touchProvider } from "../_shared/util.ts";
+import { authUser, admin, env, json, preflight, configRequired, moduleState, missingEnv, touchProvider } from "../_shared/util.ts";
 import { getIssuer, ISSUER_REQUIRED, IssuerRejected, HttpCardIssuer, ID_TYPES } from "../_shared/issuer.ts";
-import { processIssuance, refreshCardKyc } from "../_shared/cardflow.ts";
+import { completeIssuance, processIssuance, refreshCardKyc } from "../_shared/cardflow.ts";
 
 type SB = ReturnType<typeof admin>;
 const bytesToB64 = (b: Uint8Array) => { let s = ""; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
@@ -64,11 +64,42 @@ async function kycSubmit(sb: SB, issuer: HttpCardIssuer, userId: string) {
   }
 }
 
+
+/** Diagnostic de l'intégration ZiiroPay pour l'administrateur (aucune dépense, aucun secret renvoyé). */
+// deno-lint-ignore no-explicit-any
+async function diagnose(au: { client: any }, sb: SB) {
+  const { data: isAdm } = await au.client.rpc("is_admin");
+  if (isAdm !== true) return { ok: false, message: "Interdit (déverrouillez le panneau administrateur)." };
+  const checks: { name: string; ok: boolean; detail: string }[] = [];
+  const miss = missingEnv(ISSUER_REQUIRED);
+  checks.push({ name: "Secrets ZiiroPay (ISSUER_BASE_URL, ISSUER_PUBLIC_KEY)", ok: miss.length === 0, detail: miss.length ? "Manquants: " + miss.join(", ") : "Présents" });
+  const mode = (env("ISSUER_MODE") || "live").toLowerCase();
+  checks.push({ name: "Mode", ok: true, detail: mode === "sandbox" ? "SANDBOX: environnement de test (argent fictif)" : "LIVE: production (argent réel)" + (env("ISSUER_LIVE_MODE_PARAM") ? ` · paramètre mode=${env("ISSUER_LIVE_MODE_PARAM")}` : "") });
+  checks.push({ name: "Token du webhook (CARD_WEBHOOK_TOKEN)", ok: !!env("CARD_WEBHOOK_TOKEN"), detail: env("CARD_WEBHOOK_TOKEN") ? "Défini" : "Manquant" });
+  const st = await moduleState(sb, "cards");
+  checks.push({ name: "Module Cartes (administration)", ok: st === "operationnel", detail: "État: " + String(st) });
+  const issuer = getIssuer();
+  if (issuer) {
+    try { const bal = await issuer.mainBalance(); checks.push({ name: "Connexion ZiiroPay (solde principal USD)", ok: true, detail: `Solde: ${bal.toFixed(2)} USD` }); }
+    catch (e) { checks.push({ name: "Connexion ZiiroPay (solde principal USD)", ok: false, detail: String(e).slice(0, 200) }); }
+  }
+  try {
+    const u = `${env("SUPABASE_URL")}/functions/v1/card-issuer-webhook?k=${encodeURIComponent(env("CARD_WEBHOOK_TOKEN"))}`;
+    const r = await fetch(u, { signal: AbortSignal.timeout(8000) });
+    const j = await r.json().catch(() => ({} as Record<string, unknown>));
+    checks.push({ name: "Webhook cartes joignable", ok: r.status === 200 && j.token === "ok", detail: `HTTP ${r.status} · token: ${String(j.token ?? "?")}` });
+  } catch (e) { checks.push({ name: "Webhook cartes joignable", ok: false, detail: String(e).slice(0, 120) }); }
+  const { data: reqs } = await sb.from("card_issuance_requests").select("reference,status,created_at").order("created_at", { ascending: false }).limit(5);
+  const { data: evs } = await sb.from("provider_events").select("created_at,event_type").eq("provider", "card_issuer").order("created_at", { ascending: false }).limit(8);
+  return { ok: true, checks, recent_requests: reqs ?? [], recent_events: evs ?? [] };
+}
+
 Deno.serve(async (req) => {
   const pf = preflight(req); if (pf) return pf;
   const au = await authUser(req); if (!au) return json({ ok: false, message: "Non authentifié" }, 401);
   const b = await req.json().catch(() => ({}));
   const sb = admin();
+  if (b.action === "diagnose") return json(await diagnose(au, sb));   // fonctionne même si la configuration est incomplète
   const miss = missingEnv(ISSUER_REQUIRED);
   if (miss.length || (await moduleState(sb, "cards")) !== "operationnel") return configRequired("Cartes", miss.length ? ["configuration du service"] : ["activer le module dans l'administration"]);
   const issuer = getIssuer()!;
@@ -90,6 +121,19 @@ Deno.serve(async (req) => {
         const { data: own } = await au.client.from("card_issuance_requests").select("reference").eq("reference", b.reference).maybeSingle();
         if (!own) return json({ ok: false, message: "Demande introuvable" }, 404);
         return json(await processIssuance(sb, issuer, b.reference));
+      }
+      case "link_card": {   // secours administrateur: relier une demande en attente à l'identifiant de carte visible chez ZiiroPay
+        const { data: isAdm } = await au.client.rpc("is_admin");
+        if (isAdm !== true) return json({ ok: false, message: "Interdit" }, 403);
+        const reference = String(b.reference ?? ""); const pcid = String(b.provider_card_id ?? "").trim();
+        if (!reference || !/^[A-Za-z0-9-]{8,}$/.test(pcid)) return json({ ok: false, message: "Référence ou identifiant de carte invalide" }, 400);
+        const { data: rq } = await sb.from("card_issuance_requests").select("*").eq("reference", reference).maybeSingle();
+        if (!rq) return json({ ok: false, message: "Demande introuvable" }, 404);
+        if (!["creation_en_cours", "creee", "financement_en_cours"].includes(String(rq.status))) return json({ ok: false, message: "Statut incompatible: " + rq.status }, 400);
+        await sb.rpc("issuance_set_provider", { p_ref: reference, p_provider_ref: rq.provider_ref ?? null, p_card: pcid });
+        const done = await completeIssuance(sb, issuer, rq, pcid);
+        await au.client.rpc("admin_log_action", { p_action: "link_card", p_target: rq.user_id, p_reason: `Carte ${pcid} reliée à la demande ${reference}` });
+        return json(done);
       }
       case "balance": {   // liquidités du compte chez l'émetteur (administrateurs)
         const { data: isAdm } = await au.client.rpc("is_admin");

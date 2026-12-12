@@ -146,3 +146,29 @@ Les Edge Functions NE SONT PAS déployées tant que ce workflow est rouge : Supa
 3. Convertir : saisir 10 USD, vérifier le calcul avant de valider.
 4. Demander : créer une demande, la toucher -> QR, code, partage.
 5. Admin > Utilisateurs > un client > « Dossier complet » -> bouton Imprimer / Enregistrer en PDF.
+
+---
+# SPRINT 020 — taux de change, saisie en USD, codes promo, ambiance de saison
+
+## ⚠ À exécuter dans l'ordre
+1. SQL : `018`, `019`, puis **`020_fx_usd_entry_coupons_seasonal.sql`** (Supabase > SQL Editor).
+2. GitHub : remplacer/ajouter tous les fichiers du zip (mêmes chemins), puis attendre le build vert.
+
+## « Taux de change non configuré pour ce canal »
+Cause : aucun taux actif pour MonCash / NatCash (dépôt et retrait).
+- Le SQL 020 crée des taux **de test** s'il n'en existe pas : dépôt 125, retrait 120 (HTG pour 1 USD).
+- Pour les changer à tout moment : Admin > **Cartes** > « Taux de change HTG/USD par canal » > touchez la ligne **MonCash Dépôt**, **MonCash Retrait**, **NatCash Dépôt**, **NatCash Retrait** > saisissez le taux > justification.
+- Exemple : dépôt 125 et retrait 120 pour tester, puis par exemple 145 / 130.
+
+## Saisie en USD
+Sur « Dépôt » et « Retrait », choisissez le portefeuille **USD** : vous saisissez les USD voulus et l'écran affiche les gourdes à payer (dépôt) ou à recevoir (retrait) selon le taux réglé dans l'admin. Portefeuille HTG : inchangé (montant en gourdes). Les gourdes sont toujours des montants entiers.
+
+## Correction importante incluse dans le 020
+`admin_set_setting` refusait les réglages « convert_rates » (taux de conversion) et « seasonal_theme » (ambiance) : ils sont maintenant autorisés. Sans le 020, la modification des taux de conversion dans l'admin renvoyait « Réglage non autorisé ».
+
+## Codes promo
+- Admin > **Promos & ambiance** > Nouveau code promo (code, % de réduction sur les FRAIS, services, durée, nombre d'activations).
+- Client : « + » > Code promo. La réduction s'applique automatiquement (elle passe par `quote_fee`).
+
+## Ambiance de saison
+Admin > Promos & ambiance : Désactivée / Automatique (calendrier) / Manuelle (choix de la fête). Change les couleurs principales de l'app et affiche un bandeau sur l'accueil.

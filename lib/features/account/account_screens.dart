@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -126,6 +127,21 @@ class ProfileEditScreen extends ConsumerStatefulWidget {
 }
 class _ProfEditState extends ConsumerState<ProfileEditScreen> {
   final name = TextEditingController(), phone = TextEditingController(), addr = TextEditingController(), user = TextEditingController();
+  Map<String, dynamic>? uInfo;
+  Timer? uDeb;
+  @override
+  void dispose() { uDeb?.cancel(); super.dispose(); }
+  void checkUser(String v) {
+    uDeb?.cancel();
+    final nm = v.trim().toLowerCase();
+    if (nm.isEmpty) { setState(() => uInfo = null); return; }
+    uDeb = Timer(const Duration(milliseconds: 350), () async {
+      try {
+        final r = Map<String, dynamic>.from(await rpc('username_check', {'p_name': nm}) as Map);
+        if (mounted && user.text.trim().toLowerCase() == nm) setState(() => uInfo = r);
+      } catch (_) {}
+    });
+  }
   String cur = 'HTG';
   bool loaded = false;
   Future<void> _pickAvatar() async {
@@ -150,11 +166,16 @@ class _ProfEditState extends ConsumerState<ProfileEditScreen> {
           Positioned(right: 0, bottom: 0, child: InkWell(onTap: _pickAvatar, child: CircleAvatar(radius: 18, backgroundColor: p.primary, child: Icon(Icons.photo_camera, color: p.onPrimary, size: 18)))),
         ])),
         const SizedBox(height: 18),
-        KField(name, L.t('name'), icon: Icons.person_outline), KField(user, 'Nom d\'utilisateur (facultatif)', icon: Icons.alternate_email),
+        KField(name, L.t('name'), icon: Icons.person_outline), KField(user, 'Nom d\'utilisateur unique (facultatif)', icon: Icons.alternate_email, onChanged: checkUser),
+        if (uInfo != null) Align(alignment: Alignment.centerLeft, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(uInfo!['valid'] == false ? '3 à 20 caractères: lettres minuscules, chiffres, _ et . uniquement' : (uInfo!['available'] == true ? (uInfo!['mine'] == true ? 'C\'est votre nom actuel' : 'Nom disponible ✓') : 'Ce nom est déjà pris. Suggestions:'), style: TextStyle(color: uInfo!['available'] == true ? p.positive : p.negative, fontSize: 12)),
+          if (uInfo!['available'] != true && uInfo!['valid'] != false) Wrap(spacing: 6, children: [for (final sg in (uInfo!['suggestions'] as List)) ActionChip(label: Text('$sg'), onPressed: () { setState(() => user.text = '$sg'); checkUser('$sg'); })]),
+        ])),
         KField(phone, L.t('phone'), type: TextInputType.phone, icon: Icons.phone_outlined), KField(addr, 'Adresse', icon: Icons.home_outlined),
         Align(alignment: Alignment.centerLeft, child: Chips(const ['HTG', 'USD'], cur, (v) => setState(() => cur = v))), const SizedBox(height: 12),
         KButton('Enregistrer', onPressed: () => guard(context, () async {
-          await sb.from('profiles').update({'full_name': name.text.trim(), 'phone': phone.text.trim().isEmpty ? null : phone.text.trim(), 'address': addr.text.trim(), 'username': user.text.trim().isEmpty ? null : user.text.trim().toLowerCase(), 'primary_currency': cur}).eq('id', uid!);
+          await rpc('set_my_username', {'p_name': user.text.trim()});
+          await sb.from('profiles').update({'full_name': name.text.trim(), 'phone': phone.text.trim().isEmpty ? null : phone.text.trim(), 'address': addr.text.trim(), 'primary_currency': cur}).eq('id', uid!);
           ref.read(currencyProvider.notifier).state = cur; ref.invalidate(profileP);
         }, ok: 'Profil enregistré')),
         const SizedBox(height: 10), Text('Le niveau de vérification et le statut du compte ne sont pas modifiables ici.', style: TextStyle(color: p.muted, fontSize: 12)),
@@ -180,6 +201,7 @@ class _KycState extends ConsumerState<KycScreen> {
   }
   Future<void> submit() async {
     if (!files.containsKey('id_front') || !files.containsKey('selfie')) { context.toast('Ajoutez au moins le recto de la pièce et un selfie.'); return; }
+    if (docType != 'passeport' && !files.containsKey('id_back')) { context.toast('Ajoutez aussi le verso de la pièce.'); return; }
     setState(() => busy = true);
     await guard(context, () async {
       final paths = <String, String>{};
@@ -205,7 +227,8 @@ class _KycState extends ConsumerState<KycScreen> {
       Chips(const ['carte_identite', 'passeport', 'permis'], docType, (v) => setState(() => docType = v), labelOf: (v) => {'carte_identite': 'Carte d\'identité', 'passeport': 'Passeport', 'permis': 'Permis'}[v]!),
       const SizedBox(height: 12),
       KField(name, 'Nom complet sur la pièce', icon: Icons.badge_outlined), KField(birth, 'Date de naissance (AAAA-MM-JJ)', icon: Icons.cake_outlined), KField(addr, 'Adresse', icon: Icons.home_outlined),
-      Row(children: [slot('id_front', 'Pièce (recto)'), slot('id_back', 'Pièce (verso)'), slot('selfie', 'Selfie'), slot('address_proof', 'Justificatif')]),
+      Row(children: [slot('id_front', docType == 'passeport' ? 'Passeport (page photo)' : 'Pièce (recto) *'), if (docType != 'passeport') slot('id_back', 'Pièce (verso) *'), slot('selfie', 'Selfie *'), slot('address_proof', 'Justificatif')]),
+      Padding(padding: const EdgeInsets.only(top: 6), child: Text(docType == 'passeport' ? 'Passeport: une seule photo suffit (la page avec votre photo et vos informations).' : 'Carte d\'identité et permis: le recto ET le verso sont obligatoires (le verso contient des informations de vérification).', style: TextStyle(color: p.muted, fontSize: 12))),
       const SizedBox(height: 12), KButton('Envoyer pour vérification', loading: busy, onPressed: submit),
       const Section('Historique'),
       asyncBody(ref.watch(kycP), (rows) => rows.isEmpty ? Text(L.t('empty'), style: TextStyle(color: p.muted)) : Column(children: [for (final r in rows) ListTile(contentPadding: EdgeInsets.zero, title: Text('${r['doc_type']} · ${r['status']}', style: TextStyle(color: p.text)), subtitle: Text(shortDate(r['submitted_at']), style: TextStyle(color: p.muted, fontSize: 12)))])),

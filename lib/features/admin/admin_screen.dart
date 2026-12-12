@@ -6,6 +6,7 @@ import '../../core/providers.dart';
 import '../../shared/brand.dart';
 import '../../shared/ui.dart';
 import 'admin_panel.dart';
+import 'admin_promos.dart';
 
 final _dashP = FutureProvider.autoDispose<M>((ref) async => Map<String, dynamic>.from(await rpc('admin_dashboard') as Map));
 final _pendKycP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('user_kyc').select('*, profiles(full_name,email)').eq('status', 'en_cours').order('submitted_at'));
@@ -68,7 +69,7 @@ class _AdminShell extends ConsumerStatefulWidget {
 class _AdminShellState extends ConsumerState<_AdminShell> with LiveRefresh<_AdminShell> {
   int section = 0;
   String filter = 'all';
-  static const names = ['Moniteur', 'Finances', 'Utilisateurs', 'Opérations', 'Vérifications', 'Parrainage', 'Tarifs & taux', 'Cartes', 'Contenu & marque', 'Équipe & sécurité', 'Prestataires', 'Journal', 'Produits numériques'];
+  static const names = ['Moniteur', 'Finances', 'Utilisateurs', 'Opérations', 'Vérifications', 'Parrainage', 'Tarifs & taux', 'Cartes', 'Contenu & marque', 'Équipe & sécurité', 'Prestataires', 'Journal', 'Produits numériques', 'Promos & ambiance'];
   @override
   void initState() { super.initState(); live(const Duration(minutes: 1), () async { try { final r = await rpc('admin_status'); if ((r as Map)['unlocked'] != true) widget.onExpired(); } catch (_) { widget.onExpired(); } }); }
   @override
@@ -87,7 +88,8 @@ class _AdminShellState extends ConsumerState<_AdminShell> with LiveRefresh<_Admi
       9 => AdminTeam(onLock: widget.onLock),
       10 => const _Providers(),
       11 => const _Audit(),
-      _ => const AdminProducts(),
+      12 => const AdminProducts(),
+      _ => const AdminPromos(),
     };
     return Scaffold(
       backgroundColor: p.bg,

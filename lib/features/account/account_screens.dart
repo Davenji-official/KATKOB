@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../shared/kyc_docs.dart';
 import '../../core/api.dart';
 import '../../core/i18n.dart';
 import '../../core/providers.dart';
@@ -231,7 +232,11 @@ class _KycState extends ConsumerState<KycScreen> {
       Padding(padding: const EdgeInsets.only(top: 6), child: Text(docType == 'passeport' ? 'Passeport: une seule photo suffit (la page avec votre photo et vos informations).' : 'Carte d\'identité et permis: le recto ET le verso sont obligatoires (le verso contient des informations de vérification).', style: TextStyle(color: p.muted, fontSize: 12))),
       const SizedBox(height: 12), KButton('Envoyer pour vérification', loading: busy, onPressed: submit),
       const Section('Historique'),
-      asyncBody(ref.watch(kycP), (rows) => rows.isEmpty ? Text(L.t('empty'), style: TextStyle(color: p.muted)) : Column(children: [for (final r in rows) ListTile(contentPadding: EdgeInsets.zero, title: Text('${r['doc_type']} · ${r['status']}', style: TextStyle(color: p.text)), subtitle: Text(shortDate(r['submitted_at']), style: TextStyle(color: p.muted, fontSize: 12)))])),
+      asyncBody(ref.watch(kycP), (rows) => rows.isEmpty ? Text(L.t('empty'), style: TextStyle(color: p.muted)) : Column(children: [for (final r in rows) Padding(padding: const EdgeInsets.only(bottom: 10), child: KCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('${kycDocLabel(s(r['doc_type']))} · ${kycStatusLabel(s(r['status']))}', style: TextStyle(color: p.text, fontWeight: FontWeight.w700)),
+        Text('Envoyé le ${shortDate(r['submitted_at'])}', style: TextStyle(color: p.muted, fontSize: 12)),
+        const SizedBox(height: 6), KycThumbs(s(r['id'])), KycNotes(s(r['id'])),
+      ])))])),
     ]));
   }
 }

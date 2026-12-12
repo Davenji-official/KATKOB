@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/api.dart';
 import '../../core/config.dart';
+import 'admin_kyc.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../shared/brand.dart';
@@ -316,6 +317,8 @@ class AdminUserDetail extends ConsumerWidget {
         KButton('Forcer la déconnexion', secondary: true, icon: Icons.logout, onPressed: () async { final r = await promptDialog(context, 'Justification'); if (r == null || r.isEmpty || !context.mounted) return; await act(() => rpc('admin_force_logout', {'p_user': userId, 'p_reason': r}).then((_) {}), 'Sessions fermées'); }),
         const SizedBox(height: 8),
         KButton('Envoyer un lien de réinitialisation du mot de passe', secondary: true, icon: Icons.mail_lock_outlined, onPressed: () => act(() => sb.auth.resetPasswordForEmail(s(pr['email'])), 'Lien envoyé')),
+        const SizedBox(height: 8),
+        AdminUserKyc(userId),
         const SizedBox(height: 8),
         KButton('Dossier complet (imprimer / PDF)', icon: Icons.picture_as_pdf_outlined, onPressed: () => guard(context, () async {
           final tok = '${await rpc('admin_dossier_token', {'p_user': userId})}';

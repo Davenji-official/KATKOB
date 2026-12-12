@@ -5,6 +5,7 @@ import '../../core/api.dart';
 import '../../core/providers.dart';
 import '../../shared/brand.dart';
 import '../../shared/ui.dart';
+import 'admin_kyc.dart';
 import 'admin_panel.dart';
 import 'admin_promos.dart';
 
@@ -118,14 +119,7 @@ class _Kyc extends ConsumerWidget {
       await guard(context, () async { await rpc('admin_review_kyc', {'p_kyc': id, 'p_decision': d, 'p_note': note, 'p_level': lvl}); ref.invalidate(_pendKycP); }, ok: 'Décision enregistrée');
     }
     return ListView(padding: const EdgeInsets.all(16), children: [
-      const Section('KYC à examiner'),
-      asyncBody(ref.watch(_pendKycP), (rows) => rows.isEmpty ? Text('Aucun dossier en attente.', style: TextStyle(color: p.muted)) : Column(children: [
-        for (final k in rows) FutureBuilder<Rows>(future: sb.from('kyc_documents').select().eq('kyc_id', k['id']), builder: (c, snap) => Padding(padding: const EdgeInsets.only(bottom: 10), child: KCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('${(k['profiles'] as Map?)?['full_name'] ?? ''} · ${k['doc_type']}', style: TextStyle(color: p.text, fontWeight: FontWeight.w700)), Text('${k['full_name']} · né(e) ${k['birth_date']} · ${k['address']}', style: TextStyle(color: p.muted, fontSize: 12)),
-          Wrap(spacing: 6, children: [for (final d in snap.data ?? []) ActionChip(avatar: const Icon(Icons.image_outlined, size: 16), label: Text(s(d['kind'])), onPressed: () async { final u = await sb.storage.from('kyc').createSignedUrl(s(d['storage_path']), 120); await openUrl(u); })]),
-          Row(children: [TextButton(onPressed: () => decide(s(k['id']), 'verifie', 1), child: const Text('Niveau 1')), TextButton(onPressed: () => decide(s(k['id']), 'verifie', 2), child: const Text('Niveau 2')), TextButton(onPressed: () => decide(s(k['id']), 'complement_requis', 0), child: const Text('Complément')), TextButton(onPressed: () => decide(s(k['id']), 'refuse', 0), child: Text('Refuser', style: TextStyle(color: p.negative)))]),
-        ])))),
-      ])),
+      const AdminKycCenter(),
       const Section('Entreprises à vérifier'),
       asyncBody(ref.watch(_pendBizP), (rows) => rows.isEmpty ? Text('Aucune entreprise en attente.', style: TextStyle(color: p.muted)) : Column(children: [
         for (final b in rows) KCard(child: Row(children: [Expanded(child: Text('${b['legal_name']} · ${b['legal_id'] ?? ''}', style: TextStyle(color: p.text))),

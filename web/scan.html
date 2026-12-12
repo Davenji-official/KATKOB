@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Scanner un QR — KATKOB</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05070f; color: #fff; font: 15px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  #wrap { position: relative; height: 100%; display: flex; flex-direction: column; }
+  video { flex: 1; width: 100%; object-fit: cover; background: #000; }
+  .frame { position: absolute; left: 50%; top: 38%; width: 62vmin; height: 62vmin; transform: translate(-50%, -50%); border: 3px solid #4ade80; border-radius: 22px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.45); pointer-events: none; }
+  .bar { padding: 14px 16px 22px; background: #0b1226; display: flex; flex-direction: column; gap: 10px; align-items: center; text-align: center; }
+  #msg { min-height: 20px; color: #cbd5e1; }
+  .err { color: #fca5a5 !important; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  button, label.btn { background: #2563eb; color: #fff; border: 0; border-radius: 12px; padding: 11px 16px; font-size: 15px; cursor: pointer; }
+  button.alt, label.alt { background: #1e293b; }
+  input[type=file] { display: none; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <video id="v" playsinline muted></video>
+  <div class="frame"></div>
+  <div class="bar">
+    <div id="msg">Placez le QR de paiement dans le cadre.</div>
+    <div class="row">
+      <label class="btn alt" for="f">Choisir une photo du QR</label><input id="f" type="file" accept="image/*">
+      <button class="alt" id="back" type="button">Saisir le code à la main</button>
+    </div>
+  </div>
+</div>
+<canvas id="c" style="display:none"></canvas>
+<script>
+(function () {
+  var v = document.getElementById('v'), msg = document.getElementById('msg'), cv = document.getElementById('c');
+  var stopped = false, stream = null, detector = null, jsqrReady = false;
+  function setMsg(t, bad) { msg.textContent = t; msg.className = bad ? 'err' : ''; }
+  function appHome() { return new URL('./', location.href).href; }
+  function goBack(code) { location.replace(appHome() + '#/pay' + (code ? '?code=' + encodeURIComponent(code) : '')); }
+  function extract(text) {
+    var t = String(text || '').trim();
+    var m = t.match(/[?&]code=([A-Za-z0-9_-]+)/);
+    if (m) return m[1];
+    t = t.replace(/[?#].*$/, '').replace(/\/+$/, '');
+    var last = t.split('/').pop();
+    return /^[A-Za-z0-9_-]{4,40}$/.test(last) ? last : '';
+  }
+  function found(text) {
+    if (stopped) return;
+    var code = extract(text);
+    if (!code) { setMsg('QR non reconnu. Réessayez ou saisissez le code.', true); return; }
+    stopped = true;
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    setMsg('Code détecté: ' + code);
+    goBack(code);
+  }
+  function loadJsQR() {
+    return new Promise(function (ok, ko) {
+      if (window.jsQR) { jsqrReady = true; return ok(); }
+      var s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js';
+      s.onload = function () { jsqrReady = !!window.jsQR; jsqrReady ? ok() : ko(); };
+      s.onerror = function () { ko(); };
+      document.head.appendChild(s);
+    });
+  }
+  async function decodeSource(src, w, h) {
+    if (detector) { var r = await detector.detect(src); return r && r.length ? r[0].rawValue : ''; }
+    if (jsqrReady) {
+      cv.width = w; cv.height = h;
+      var ctx = cv.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(src, 0, 0, w, h);
+      var d = ctx.getImageData(0, 0, w, h);
+      var q = window.jsQR(d.data, w, h, { inversionAttempts: 'attemptBoth' });
+      return q ? q.data : '';
+    }
+    return '';
+  }
+  async function prepareDecoder() {
+    if ('BarcodeDetector' in window) { try { detector = new BarcodeDetector({ formats: ['qr_code'] }); return; } catch (e) { detector = null; } }
+    await loadJsQR();
+  }
+  async function loop() {
+    if (stopped) return;
+    try {
+      if (v.readyState >= 2 && v.videoWidth) {
+        var scale = Math.min(1, 640 / v.videoWidth);
+        var res = await decodeSource(v, Math.round(v.videoWidth * scale), Math.round(v.videoHeight * scale));
+        if (res) return found(res);
+      }
+    } catch (e) { /* image suivante */ }
+    setTimeout(loop, 200);
+  }
+  document.getElementById('back').addEventListener('click', function () { stopped = true; if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); goBack(''); });
+  document.getElementById('f').addEventListener('change', async function (e) {
+    var file = e.target.files && e.target.files[0]; if (!file) return;
+    try {
+      await prepareDecoder();
+      var bmp = await createImageBitmap(file);
+      var res = await decodeSource(bmp, bmp.width, bmp.height);
+      if (res) found(res); else setMsg('Aucun QR détecté dans cette photo.', true);
+    } catch (err) { setMsg('Lecture de la photo impossible.', true); }
+  });
+  (async function start() {
+    try {
+      await prepareDecoder();
+    } catch (e) { setMsg('Scan caméra indisponible sur ce navigateur. Utilisez une photo du QR ou saisissez le code.', true); }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      v.srcObject = stream; await v.play();
+      if (!detector && !jsqrReady) { setMsg('Scan caméra indisponible. Utilisez une photo du QR ou saisissez le code.', true); return; }
+      loop();
+    } catch (e) { setMsg('Caméra inaccessible: autorisez-la dans le navigateur, ou saisissez le code.', true); }
+  })();
+})();
+</script>
+</body>
+</html>

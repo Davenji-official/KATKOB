@@ -8,6 +8,7 @@ import '../../core/i18n.dart';
 import '../../core/providers.dart';
 import '../../shared/brand.dart';
 import '../../shared/ui.dart';
+import 'issued_card.dart';
 
 String newIdem() => DateTime.now().microsecondsSinceEpoch.toString();
 
@@ -20,6 +21,11 @@ class _CardsState extends ConsumerState<CardsTab> {
   int idx = 0;
   bool busy = false;
   String? info;
+  final Map<String, Map<String, dynamic>> shown = {};   // détails sensibles affichés temporairement (jamais stockés)
+  final Map<String, Timer> hideTimers = {};
+  @override
+  void dispose() { for (final t in hideTimers.values) { t.cancel(); } super.dispose(); }
+  void hide(String id) { hideTimers.remove(id)?.cancel(); if (mounted) setState(() => shown.remove(id)); }
   Future<void> act(M body) async {
     setState(() { busy = true; info = null; });
     try {
@@ -41,14 +47,17 @@ class _CardsState extends ConsumerState<CardsTab> {
     await act({'action': action, 'card_id': card['id'], 'amount': a, 'idem': newIdem()});
   }
   Future<void> reveal(M card) async {
-    if (!await confirmDialog(context, 'Afficher les détails', 'Le numéro, la date d\'expiration et le CVV s\'afficheront pendant 45 secondes. Assurez-vous que personne ne regarde votre écran.') || !mounted) return;
+    final id = s(card['id']);
+    if (shown.containsKey(id)) { hide(id); return; }
+    if (!await confirmDialog(context, 'Afficher les détails', 'Le numéro, la date d\'expiration et le CVV s\'afficheront sur la carte pendant 45 secondes. Assurez-vous que personne ne regarde votre écran.') || !mounted) return;
     setState(() { busy = true; info = null; });
     try {
       final r = await callFn('card-action', {'action': 'reveal', 'card_id': card['id']});
       if (r['ok'] != true) { info = s(r['message']); }
       else if (mounted) {
-        final num_ = s(r['number']).replaceAllMapped(RegExp(r'.{1,4}'), (m) => '${m[0]} ').trim();
-        await showDialog(context: context, builder: (_) => _RevealDialog(number: num_, cvv: s(r['cvv']), expiry: s(r['expiry']), holder: s(r['holder'])));
+        shown[id] = {'number': s(r['number']), 'cvv': s(r['cvv']), 'expiry': s(r['expiry']), 'holder': s(r['holder'])};
+        hideTimers[id]?.cancel();
+        hideTimers[id] = Timer(const Duration(seconds: 45), () => hide(id));
       }
     } catch (e) { info = errMsg(e); }
     if (mounted) setState(() => busy = false);
@@ -82,11 +91,12 @@ class _CardsState extends ConsumerState<CardsTab> {
         final holder = s(prof?['full_name']).toUpperCase();
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(height: 232, child: PageView(controller: PageController(viewportFraction: .96), onPageChanged: (i) => setState(() => idx = i), children: [
-            for (final cd in cards) Padding(padding: const EdgeInsets.only(right: 8), child: KatkobCard(
-              label: cd['balance_synced_at'] == null ? 'Solde non confirmé' : 'Solde confirmé', amount: n(cd['balance_confirmed']), currency: s(cd['currency']), name: s(cd['holder_name']).isEmpty ? holder : s(cd['holder_name']).toUpperCase(), brand: s(cd['brand']),
-              expiry: cd['status'] == 'active' && cd['expiry_month'] != null ? '${s(cd['expiry_month']).padLeft(2, '0')}/${s(cd['expiry_year']).length > 2 ? s(cd['expiry_year']).substring(2) : s(cd['expiry_year'])}' : s(cd['status']),
-              status: s(cd['status']), height: 222,
-              footer: [Text('•••• ${s(cd['last4']).isEmpty ? '••••' : cd['last4']}', style: TextStyle(color: cardLook(p).frontText.withAlpha(200), fontSize: 13, letterSpacing: 2))],
+            for (final cd in cards) Padding(padding: const EdgeInsets.only(right: 8), child: IssuedVisaCard(
+              holder: s(cd['holder_name']).isEmpty ? holder : s(cd['holder_name']).toUpperCase(),
+              last4: s(cd['last4']), expiryMonth: s(cd['expiry_month']), expiryYear: s(cd['expiry_year']),
+              status: s(cd['status']), currency: s(cd['currency']), balance: n(cd['balance_confirmed']),
+              confirmed: cd['balance_synced_at'] != null, details: shown[s(cd['id'])],
+              onToggle: busy ? null : () => reveal(cd),
             )),
           ])),
           if (cards.length > 1) Padding(padding: const EdgeInsets.only(top: 6), child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [for (var i = 0; i < cards.length; i++) Container(margin: const EdgeInsets.all(3), width: i == idx ? 18 : 6, height: 6, decoration: BoxDecoration(color: i == idx ? p.primary : p.surface2, borderRadius: BorderRadius.circular(6)))])),

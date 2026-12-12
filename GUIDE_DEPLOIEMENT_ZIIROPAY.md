@@ -172,3 +172,24 @@ Sur « Dépôt » et « Retrait », choisissez le portefeuille **USD** : vous sa
 
 ## Ambiance de saison
 Admin > Promos & ambiance : Désactivée / Automatique (calendrier) / Manuelle (choix de la fête). Change les couleurs principales de l'app et affiche un bandeau sur l'accueil.
+
+---
+# SPRINT 021 — Centre KYC (retrouver et traiter les pièces d'identité)
+
+## Pourquoi vous ne trouviez pas vos pièces
+L'ancien écran admin n'affichait que les dossiers « en attente ». Un dossier déjà décidé (vérifié, refusé) ou un statut « complément » n'apparaissait plus nulle part, et la fiche utilisateur ne montrait pas les pièces. Le client voyait seulement un statut, sans ses documents ni le motif.
+
+## Ce qui est livré
+| Où | Ce que vous voyez |
+|---|---|
+| Admin > Vérifications > **Vérifications d'identité** | Tous les dossiers, filtres En attente / Complément / Vérifiés / Refusés / Tous, recherche par nom ou e-mail, miniatures des pièces (recto, verso, selfie, justificatif), historique des décisions, boutons Approuver niveau 1 ou 2, Complément, Refuser |
+| Admin > Utilisateurs > fiche d'un client | Section « Vérification d'identité » avec ses dossiers, pièces et décisions |
+| Client > Vérification d'identité > Historique | Chaque envoi avec ses documents, son statut en français et le motif de l'équipe |
+| SQL 021 | Un client déjà vérifié qui renvoie des pièces garde son statut « vérifié » pendant l'examen (avant, il repassait « en cours » et perdait l'accès aux cartes) |
+
+## Installation
+1. SQL : `021_kyc_resubmit_keeps_status.sql`.
+2. Fichiers : `lib/shared/kyc_docs.dart` (nouveau), `lib/features/admin/admin_kyc.dart` (nouveau), `admin_screen.dart`, `admin_panel.dart`, `account_screens.dart`.
+
+## Si vos pièces restent introuvables
+Lancez les requêtes de diagnostic en commentaire à la fin du fichier 021 (dossiers existants, fichiers du stockage, et récupération de fichiers envoyés sans dossier).

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -311,6 +312,31 @@ class _CardsAdmin extends ConsumerWidget {
         ListTile(contentPadding: EdgeInsets.zero, title: Text('USD → HTG: 1 USD donné = ${conv['usd_to_htg'] ?? 130} HTG reçus', style: TextStyle(color: p.text)), trailing: const Icon(Icons.edit, size: 18), onTap: () => editConvRate('usd_to_htg', 'HTG reçus pour 1 USD donné')),
         ListTile(contentPadding: EdgeInsets.zero, title: Text('HTG → USD: 1 USD reçu = ${conv['htg_to_usd'] ?? 145} HTG payés', style: TextStyle(color: p.text)), trailing: const Icon(Icons.edit, size: 18), onTap: () => editConvRate('htg_to_usd', 'HTG payés pour 1 USD reçu')),
       ])),
+      const Section('Test de la connexion ZiiroPay'),
+      Text('Vérifie les secrets, le mode (test ou production), la connexion à ZiiroPay, le solde principal et le webhook. Aucune dépense.', style: TextStyle(color: p.muted, fontSize: 12)),
+      const SizedBox(height: 6),
+      KButton('Tester la connexion ZiiroPay', icon: Icons.network_check, onPressed: () => guard(context, () async {
+        final r = await callFn('card-action', {'action': 'diagnose'});
+        if (!context.mounted) return;
+        final checks = (r['checks'] as List?) ?? [];
+        final text = StringBuffer();
+        if (r['ok'] != true) { text.writeln(s(r['message'])); }
+        for (final c in checks) { text.writeln('${c['ok'] == true ? '[OK]' : '[ERREUR]'} ${c['name']}\n     ${c['detail']}'); }
+        text.writeln('\nDernières demandes de carte:\n${const JsonEncoder.withIndent('  ').convert(r['recent_requests'] ?? [])}');
+        text.writeln('\nDerniers événements ZiiroPay:\n${const JsonEncoder.withIndent('  ').convert(r['recent_events'] ?? [])}');
+        await showDialog(context: context, builder: (ctx) => AlertDialog(title: const Text('Diagnostic ZiiroPay'), content: SingleChildScrollView(child: SelectableText(text.toString(), style: const TextStyle(fontSize: 12))), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fermer'))]));
+      })),
+      const SizedBox(height: 8),
+      KButton('Relier une carte à une demande (secours)', secondary: true, icon: Icons.link, onPressed: () async {
+        final ref0 = await promptDialog(context, 'Référence de la demande de carte (ex. CI-XXXX)');
+        if (ref0 == null || ref0.isEmpty || !context.mounted) return;
+        final cid = await promptDialog(context, 'Identifiant de la carte chez ZiiroPay (card_id)');
+        if (cid == null || cid.isEmpty || !context.mounted) return;
+        await guard(context, () async {
+          final r = await callFn('card-action', {'action': 'link_card', 'reference': ref0.trim(), 'provider_card_id': cid.trim()});
+          if (r['ok'] != true) throw Exception(s(r['message']));
+        }, ok: 'Carte reliée');
+      }),
       const Section('Liquidités cartes'),
       KButton('Voir le solde du compte émetteur (USD)', secondary: true, icon: Icons.account_balance_wallet_outlined, onPressed: () => guard(context, () async {
         final r = await callFn('card-action', {'action': 'balance'});

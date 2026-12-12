@@ -1,1 +1,115 @@
-
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Dossier utilisateur — KATKOB</title>
+<style>
+  :root { color-scheme: light; }
+  body { font: 14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 0; color: #111; background: #f4f5f7; }
+  header { background: #0b1226; color: #fff; padding: 14px 18px; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; }
+  button { background: #2563eb; color: #fff; border: 0; border-radius: 8px; padding: 9px 14px; font-size: 14px; cursor: pointer; }
+  main { max-width: 1000px; margin: 0 auto; padding: 14px; }
+  section { background: #fff; border-radius: 10px; padding: 12px 14px; margin: 12px 0; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  h2 { font-size: 15px; margin: 0 0 8px; border-bottom: 2px solid #2563eb; padding-bottom: 4px; }
+  .muted { color: #666; }
+  .w { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  th, td { border: 1px solid #ddd; padding: 4px 6px; text-align: left; vertical-align: top; word-break: break-word; }
+  th { background: #eef2ff; }
+  dl { display: grid; grid-template-columns: minmax(120px, 220px) 1fr; gap: 3px 12px; margin: 0; font-size: 13px; }
+  dt { color: #555; } dd { margin: 0; font-weight: 600; word-break: break-word; }
+  .imgs { display: flex; flex-wrap: wrap; gap: 10px; }
+  .imgs figure { margin: 0; width: 300px; max-width: 100%; }
+  .imgs img { width: 100%; border: 1px solid #ccc; border-radius: 6px; }
+  .err { background: #fee2e2; color: #7f1d1d; padding: 14px; border-radius: 10px; }
+  .conf { color: #b91c1c; font-weight: 700; font-size: 12px; }
+  @media print {
+    body { background: #fff; } header button { display: none; } header { background: #fff; color: #000; border-bottom: 2px solid #000; }
+    section { box-shadow: none; break-inside: avoid-page; border: 1px solid #ccc; }
+    .imgs img { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>KATKOB — Dossier utilisateur <span class="conf">CONFIDENTIEL</span></h1>
+  <button id="pr" type="button">Imprimer / Enregistrer en PDF</button>
+</header>
+<main id="m"><p class="muted">Chargement…</p></main>
+<script>
+(function () {
+  var m = document.getElementById('m');
+  document.getElementById('pr').addEventListener('click', function () { window.print(); });
+  function el(tag, props, kids) {
+    var e = document.createElement(tag);
+    if (props) for (var k in props) { if (k === 'text') e.textContent = props[k]; else e.setAttribute(k, props[k]); }
+    (kids || []).forEach(function (c) { if (c) e.appendChild(c); });
+    return e;
+  }
+  function fmt(v) {
+    if (v === null || v === undefined) return '';
+    if (typeof v === 'object') return JSON.stringify(v);
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) { var d = new Date(v); if (!isNaN(d)) return d.toLocaleString('fr-FR'); }
+    return String(v);
+  }
+  function table(rows) {
+    if (!rows || !rows.length) return el('p', { class: 'muted', text: 'Aucune donnée.' });
+    var cols = []; rows.forEach(function (r) { Object.keys(r).forEach(function (k) { if (cols.indexOf(k) < 0 && k !== 'signed_url') cols.push(k); }); });
+    var thead = el('thead', null, [el('tr', null, cols.map(function (c) { return el('th', { text: c }); }))]);
+    var tbody = el('tbody', null, rows.map(function (r) { return el('tr', null, cols.map(function (c) { return el('td', { text: fmt(r[c]) }); })); }));
+    return el('div', { class: 'w' }, [el('table', null, [thead, tbody])]);
+  }
+  function kv(o) {
+    if (!o) return el('p', { class: 'muted', text: 'Aucune donnée.' });
+    var dl = el('dl');
+    Object.keys(o).forEach(function (k) { dl.appendChild(el('dt', { text: k })); dl.appendChild(el('dd', { text: fmt(o[k]) })); });
+    return dl;
+  }
+  function sec(title, node) { return el('section', null, [el('h2', { text: title }), node]); }
+  function show(d) {
+    m.textContent = '';
+    var p = d.profile || {};
+    m.appendChild(el('p', { class: 'muted', text: 'Généré le ' + fmt(d.generated_at) + ' — document confidentiel réservé à l\'administration.' }));
+    m.appendChild(sec('Identité — ' + (p.full_name || ''), kv(p)));
+    m.appendChild(sec('Rôles', el('p', { text: (d.roles || []).join(', ') || 'Aucun' })));
+    m.appendChild(sec('Portefeuilles', table(d.wallets)));
+    m.appendChild(sec('Transactions (500 dernières)', table(d.transactions)));
+    m.appendChild(sec('Dépôts', table(d.deposits)));
+    m.appendChild(sec('Retraits', table(d.withdrawals)));
+    m.appendChild(sec('Cartes', table(d.cards)));
+    m.appendChild(sec('Demandes de cartes', table(d.card_issuance)));
+    m.appendChild(sec('Mouvements carte', table(d.card_transfers)));
+    m.appendChild(sec('Dossier KYC carte (fournisseur)', table(d.card_kyc)));
+    m.appendChild(sec('Vérification d\'identité (KYC)', table(d.kyc)));
+    var docs = d.kyc_documents || [];
+    var imgs = el('div', { class: 'imgs' });
+    docs.forEach(function (x) {
+      if (!x.signed_url) return;
+      imgs.appendChild(el('figure', null, [el('img', { src: x.signed_url, alt: String(x.kind || 'document'), loading: 'eager' }), el('figcaption', { class: 'muted', text: String(x.kind || '') })]));
+    });
+    m.appendChild(sec('Pièces et photos KYC', docs.length ? imgs : el('p', { class: 'muted', text: 'Aucun document.' })));
+    m.appendChild(sec('Parrainage — parrain', kv(d.sponsor)));
+    m.appendChild(sec('Parrainage — filleuls', table(d.referees)));
+    m.appendChild(sec('Parrainage — commissions gagnées', table(d.commissions_earned)));
+    m.appendChild(sec('Comptes Mobile Money', table(d.mobile_money_accounts)));
+    m.appendChild(sec('Sécurité (connexions, événements)', table(d.security_events)));
+    m.appendChild(sec('Tickets support', table(d.support_tickets)));
+    m.appendChild(sec('Notifications', table(d.notifications)));
+  }
+  function fail(msg) { m.textContent = ''; m.appendChild(el('div', { class: 'err', text: msg })); }
+  var q = new URLSearchParams(location.search);
+  var t = q.get('t') || '', u = q.get('u') || '';
+  var host = '';
+  try { host = new URL(u).hostname; } catch (e) { host = ''; }
+  if (!/^[a-f0-9]{48}$/.test(t) || !/\.supabase\.co$/.test(host)) { fail('Lien invalide. Ouvrez ce dossier depuis le panneau d\'administration.'); return; }
+  fetch(new URL(u).origin + '/functions/v1/admin-dossier?t=' + encodeURIComponent(t))
+    .then(function (r) { return r.json().catch(function () { return { ok: false, message: 'Réponse invalide.' }; }); })
+    .then(function (j) { if (j && j.ok) show(j.data); else fail((j && j.message) || 'Erreur.'); })
+    .catch(function () { fail('Impossible de joindre le serveur.'); });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,148 @@
+# KATKOB × ZiiroPay — correctif du parcours KYC carte
+
+## Ce qui a été trouvé dans le code
+
+1. **Le message « Vérification d'identité requise » est générique.** Il vient de `lib/core/api.dart` (code `KYC_REQUIRED`).
+   `errMsg()` testait les codes dans l'ordre, et `CARD_KYC_REQUIRED` (dossier carte) contient le texte `KYC_REQUIRED` :
+   un blocage « dossier carte » s'affichait donc comme « identité requise ». → corrigé (le code le plus précis est testé d'abord).
+2. **« J'ai fait la vérification » ≠ « vérifié ».** Dans KATKOB, l'envoi des documents passe seulement `profiles.kyc_status` à `en_cours`.
+   Il ne passe à `verifie` qu'après décision de l'équipe (`admin_review_kyc`). Tant que ce n'est pas `verifie`, les cartes restent bloquées.
+   L'écran affiche maintenant l'état exact à chaque étape.
+3. **Envoi de l'image KYC.** La doc ZiiroPay liste `id_front_image` (Base64) parmi les *Query Params*. Une image Base64 de plusieurs centaines de Ko
+   ne tient pas dans une URL. Le code envoie maintenant les champs texte en paramètres de requête (comme la doc) et l'image en corps
+   `application/x-www-form-urlencoded` (mode `form`, par défaut). **ZiiroPay ne documente pas ce point : à confirmer avec eux** (voir « Test »).
+4. **Les erreurs techniques marquaient le client « refusé ».** Une clé API fausse (401/403) ou une requête trop grosse (413/414)
+   devenaient un refus de dossier. Ce sont maintenant des erreurs techniques (journalisées dans `provider_events`), le dossier reste réessayable.
+5. **Le statut réel du fournisseur est consulté** : à la soumission (si le client existe déjà chez ZiiroPay, on le récupère), au bouton « Vérifier le statut »,
+   et avant d'échouer une création de carte (`processIssuance`).
+6. **Champs obligatoires** : ZiiroPay exige tous les champs du dossier. Ils sont contrôlés avant l'envoi, avec un message précis.
+7. `issuance_quote` (SQL 017) ne lève plus jamais d'exception KYC : les blocages sont renvoyés dans `reasons`.
+
+## ⚠ Cause réelle du « solde insuffisant » / « vérification requise »
+`22P02 malformed array literal` : bug SQL dans `issuance_quote` (`reasons || 'TEXTE'`). Exécutez **`018_fix_issuance_quote_array.sql`** dans Supabase (c'est la correction décisive).
+
+## Fichiers à remplacer (même chemin dans le dépôt)
+
+| Fichier | Action |
+|---|---|
+| `supabase/functions/_shared/issuer.ts` | remplacer |
+| `supabase/functions/_shared/cardflow.ts` | remplacer |
+| `supabase/functions/card-action/index.ts` | remplacer |
+| `lib/core/api.dart` | remplacer |
+| `supabase/functions/card-issuer-webhook/index.ts` | remplacer |
+| `lib/features/cards/issuance_screen.dart` | remplacer |
+| `supabase/migrations/017_card_kyc_flow_fix.sql` | nouveau fichier (corrigé) |
+| `supabase/migrations/018_fix_issuance_quote_array.sql` | **nouveau fichier — à exécuter** |
+| `.env.example` | remplacer (valeur `form`) |
+
+## SQL à exécuter
+
+Supabase → SQL Editor → coller et exécuter **`017_card_kyc_flow_fix.sql`** (après 001–016 ; relançable sans risque).
+Si vous utilisez `KATKOB_ALL.sql`, ajoutez simplement le contenu de 017 à la fin.
+
+## Secrets (Supabase → Edge Functions → Secrets)
+
+| Nom | Valeur |
+|---|---|
+| `ISSUER_BASE_URL` | `https://www.ziiropay.com` |
+| `ISSUER_PUBLIC_KEY` | votre clé : ziiropay.com → connexion → **Apikey** |
+| `ISSUER_MODE` | **`live`** (ou ne pas définir le secret) — vous êtes en production. `sandbox` seulement pour des essais sans argent réel |
+| `CARD_WEBHOOK_TOKEN` | une longue chaîne aléatoire (ex. `openssl rand -hex 32`) |
+| `ISSUER_KYC_IMAGE_MODE` | `form` (défaut). Si ZiiroPay répond que l'image manque : essayer `json`, puis `query` |
+| `ISSUER_BALANCE_BUFFER_USD` | `5` |
+
+Attention : vous utilisez ZiiroPay en **production (argent réel)**. Vérifiez que le secret `ISSUER_MODE` n'est PAS `sandbox`. Ne laissez jamais `sandbox` avec une clé de production.
+
+## Redéployer
+
+```bash
+supabase functions deploy card-action card-issuer-webhook process-pending
+```
+(ou poussez sur GitHub si `deploy-supabase-functions.yml` est actif), puis reconstruisez l'application Flutter (le correctif d'affichage est côté app).
+
+Webhook à déclarer chez ZiiroPay (page Webhook de leur doc) :
+`https://<PROJECT_REF>.supabase.co/functions/v1/card-issuer-webhook?k=<CARD_WEBHOOK_TOKEN>`
+
+## Test, dans cet ordre
+
+1. Diagnostic SQL (en commentaire à la fin de 017) : `kyc_status` du client doit être `verifie`. Sinon, approuvez-le dans le panneau admin (ou, si vous avez vérifié la pièce vous-même, avec l'`update` fourni).
+2. App → Nouvelle carte : l'écran « Étapes pour obtenir votre carte » doit refléter la réalité.
+3. Remplir « Dossier carte » → « Envoyer ». Résultats possibles :
+   - « Dossier transmis… en cours d'examen » → OK, attendre la décision, puis « Vérifier le statut ».
+   - « Problème technique… » → regarder `select * from provider_events where provider='card_issuer' order by created_at desc limit 10;`
+     (401/403 = clé ou mode ; `REQUEST_TOO_LARGE` ou message « image manquante » = changer `ISSUER_KYC_IMAGE_MODE`).
+   - « Votre dossier nécessite une correction : … » → message renvoyé par ZiiroPay.
+4. Une fois « approuvé », le bouton « Payer et créer ma carte » s'active.
+
+## À confirmer auprès de ZiiroPay (support)
+
+- Format attendu pour `id_front_image` (corps form-data, JSON ou paramètre d'URL) et taille maximale.
+- Délai/relecture de l'approbation KYC, et si le webhook notifie aussi les décisions KYC (la doc ne le dit pas).
+- Valeurs exactes du champ `status` de `cardkycstatus` (seul `approved` est documenté ; les autres sont traitées comme « en cours » ou « refusé »).
+- La réutilisation du document déjà validé par KATKOB : l'API exige l'image à chaque soumission, KATKOB la relit donc depuis son stockage privé (le client ne la renvoie pas).
+
+## Diagnostic « solde insuffisant / prix absent » (SQL à lancer dans le projet Supabase utilisé par l'app)
+
+```sql
+-- 1) Une seule fonction issuance_quote doit exister (une ligne):
+select n.nspname, p.oid::regprocedure from pg_proc p join pg_namespace n on n.oid=p.pronamespace where p.proname='issuance_quote';
+-- 2) Un tarif actif doit exister pour la carte n°1:
+select kind, rank, brand, creation_fee, extra_fee, initial_funding, funding_included, active, version from card_pricing order by rank, version desc;
+-- 3) Le portefeuille USD du client doit exister:
+select p.email, w.currency, a.balance, a.reserved from profiles p left join wallets w on w.user_id=p.id and w.currency='USD' left join ledger_accounts a on a.id=w.account_id where p.email='VOTRE_EMAIL';
+```
+Dans l'app, l'écran « Nouvelle carte » affiche maintenant « Détail technique » et « Serveur » quand le calcul du prix échoue.
+Le « Serveur » doit être EXACTEMENT le projet Supabase où vous avez exécuté le SQL 017 (secret GitHub SUPABASE_URL).
+
+
+## Production (argent réel) — points d'attention
+
+- Chaque carte créée est réelle : la recharge initiale est prélevée sur le **solde principal de votre compte ZiiroPay** (KATKOB le vérifie avant de créer la carte). Approvisionnez ce solde avant les premiers clients.
+- Faites le premier essai vous-même avec le tarif minimal, puis contrôlez dans ziiropay.com que la carte est bien une carte **réelle** et non de test.
+- Les pages « cartes » de la doc indiquent « mode : Defaults to sandbox » alors que la page KYC dit de retirer `mode` pour la production. Si votre première carte apparaît comme carte de test, ajoutez le secret `ISSUER_LIVE_MODE_PARAM=live` (après confirmation de ZiiroPay) et redéployez.
+- Les clients doivent déposer de vrais USD dans leur portefeuille KATKOB (pas de dépôt « sandbox »).
+
+## Déploiement GitHub → Supabase en échec (« Invalid access token », erreur 401)
+
+Les Edge Functions NE SONT PAS déployées tant que ce workflow est rouge : Supabase exécute encore l'ancien code (donc aucun de mes correctifs `card-action`, `issuer`, `cardflow`, `webhook` n'est actif).
+1. supabase.com → avatar → **Account → Access Tokens** → *Generate new token* (commence par `sbp_`). Ce n'est PAS la clé anon ni service_role.
+2. GitHub → dépôt KATKOB → **Settings → Secrets and variables → Actions** → modifier `SUPABASE_ACCESS_TOKEN` avec ce token (sans espace ni retour à la ligne).
+3. Vérifier `SUPABASE_PROJECT_REF` : uniquement les 20 caractères de l'URL du projet (`https://supabase.com/dashboard/project/<REF>`), pas l'URL complète. Ce projet doit être celui de `SUPABASE_URL`.
+4. Onglet **Actions → Déployer les Edge Functions Supabase → Run workflow**. Il doit devenir vert.
+
+---
+# SPRINT 019 — nouveautés (à installer après les correctifs précédents)
+
+## Ordre d'installation
+1. **SQL** (Supabase > SQL Editor), dans cet ordre, si ce n'est pas déjà fait : `018_fix_issuance_quote_array.sql`, puis `019_sprint_usernames_convert_admin.sql`.
+2. **Fichiers** : remplacez/ajoutez sur GitHub tous les fichiers du dossier `katkob-fix` (mêmes chemins). Nouveaux : `convert_screen.dart`, `issued_card.dart`, `web/dossier.html`, `functions/admin-dossier`, `functions/admin-user-control`, `019_...sql`, `docs/...pdf`.
+3. **Edge Functions** : le workflow « Déployer les Edge Functions » doit être vert (token `sbp_`). Les deux nouvelles fonctions se déploient avec les autres. `supabase/config.toml` déclare `admin-dossier` sans JWT (jeton à usage unique).
+4. **Build web** : le workflow CI recompile l'app et copie `web/dossier.html` dans le site.
+
+## Ce que fait ce sprint
+| Fonction | Où |
+|---|---|
+| Nom d'utilisateur unique + suggestions si pris | Profil > Mes informations |
+| Recherche de personnes par nom / @utilisateur avec suggestions | Envoyer |
+| Convertir HTG <-> USD (taux + commission modifiables) | « + » > Convertir ; Admin > Cartes > Conversion interne ; Admin > Tarifs (type `convert`) |
+| Demandes de paiement : détail avec QR, code, copier, WhatsApp, SMS, annuler | Demander > Mes demandes (toucher une demande) |
+| Carte Visa émise (design sobre) avec afficher/masquer les infos sensibles | Cartes |
+| Verso obligatoire pour carte d'identité/permis (pas pour le passeport) | Vérification d'identité |
+| Notification au parrain à chaque commission | automatique (déclencheur SQL) |
+| Dossier complet imprimable / PDF d'un utilisateur | Admin > Utilisateurs > fiche > Dossier complet |
+| Définir un mot de passe, restreindre, clôturer un compte | Admin > Utilisateurs > fiche |
+| Manuel PDF du panneau d'administration | `docs/KATKOB_Manuel_Panneau_Admin.pdf` |
+| Listes personnelles filtrées par utilisateur (fuite d'historique corrigée) | toute l'app |
+
+## Paramétrage conseillé (une fois)
+- Admin > Cartes > **Tarifs de création** : mettre « recharge initiale » à 0 pour « deuxième » et « suivantes » si seule la 1re carte doit être rechargée (vérifier que ZiiroPay accepte un montant de 0).
+- Admin > Cartes > **Conversion interne** : fixer les deux taux (ex. USD->HTG 130, HTG->USD 145) et laisser activée.
+- Admin > **Tarifs & taux** : régler la commission du type `convert` (0 par défaut).
+- Admin > Cartes > **Taux de change par canal** : taux de dépôt et de retrait différents (déjà possible).
+
+## Test rapide (5 minutes)
+1. Profil : choisir un nom d'utilisateur déjà pris -> suggestions affichées.
+2. Envoyer : taper 3 lettres d'un nom -> liste de suggestions.
+3. Convertir : saisir 10 USD, vérifier le calcul avant de valider.
+4. Demander : créer une demande, la toucher -> QR, code, partage.
+5. Admin > Utilisateurs > un client > « Dossier complet » -> bouton Imprimer / Enregistrer en PDF.

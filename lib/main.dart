@@ -24,7 +24,7 @@ class KatkobApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final style = ref.watch(styleProvider);
     final lang = ref.watch(langProvider);
-    final p = palettes[style]!;
+    final p = ref.watch(paletteProvider);
     ref.listen(brandingP, (_, next) => next.whenData((b) => ref.read(styleProvider.notifier).applyDefault((b['branding'] as Map?)?['default_style'] as String?)));
     return MaterialApp.router(
       key: ValueKey('$style-$lang'),

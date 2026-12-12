@@ -1,3 +1,4 @@
+import '../shared/seasonal_data.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
@@ -18,7 +19,8 @@ class StyleNotifier extends StateNotifier<KStyle> {
   }
 }
 final styleProvider = StateNotifierProvider<StyleNotifier, KStyle>((ref) => StyleNotifier(ref.read(prefsProvider)));
-final paletteProvider = Provider<KPalette>((ref) => palettes[ref.watch(styleProvider)]!);
+final seasonalEventProvider = Provider<SeasonalEvent?>((ref) => resolveSeasonal(ref.watch(settingsP).valueOrNull?['seasonal_theme'], DateTime.now()));
+final paletteProvider = Provider<KPalette>((ref) => tintPalette(palettes[ref.watch(styleProvider)]!, ref.watch(seasonalEventProvider)));
 
 class LangNotifier extends StateNotifier<String> {
   final SharedPreferences p;

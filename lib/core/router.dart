@@ -8,6 +8,7 @@ import '../features/auth/auth_screens.dart';
 import '../features/shell/shell.dart';
 import '../features/wallet/wallet_screens.dart';
 import '../features/wallet/convert_screen.dart';
+import '../features/wallet/coupon_screen.dart';
 import '../features/cards/issuance_screen.dart';
 import '../features/payments/payments_screens.dart';
 import '../features/services/services_screens.dart';
@@ -52,6 +53,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       r('/deposit', () => const MoneyMoveScreen(deposit: true)),
       r('/withdraw', () => const MoneyMoveScreen(deposit: false)),
       r('/convert', () => const ConvertScreen()),
+      r('/coupon', () => const CouponScreen()),
       GoRoute(path: '/send', builder: (c, s) => SendScreen(prefill: s.extra as String?)),
       GoRoute(path: '/receipt', builder: (c, s) => ReceiptScreen(tx: s.extra as Map<String, dynamic>)),
       r('/receive', () => const ReceiveScreen()),

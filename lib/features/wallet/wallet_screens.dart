@@ -78,9 +78,34 @@ class _SendState extends ConsumerState<SendScreen> {
   String amount = '';
   String cur = 'HTG';
   String? name;
+  String? recipientId;
+  List<Map<String, dynamic>> sugg = [];
+  Timer? deb;
   num fee = 0;
   bool busy = false;
   late final String idem = DateTime.now().microsecondsSinceEpoch.toString();
+  String get recKey => recipientId ?? rec.text.trim().replaceFirst(RegExp(r'^@'), '');
+  @override
+  void dispose() { deb?.cancel(); rec.dispose(); note.dispose(); super.dispose(); }
+  void onType(String v) {
+    setState(() { name = null; recipientId = null; });
+    deb?.cancel();
+    final q = v.trim().replaceFirst(RegExp(r'^@'), '');
+    if (q.length < 2 || q.contains('@') || RegExp(r'^[0-9+ ]+$').hasMatch(q)) { if (sugg.isNotEmpty) setState(() => sugg = []); return; }
+    deb = Timer(const Duration(milliseconds: 300), () async {
+      try {
+        final r = await rpc('search_users', {'p_q': q}) as List;
+        if (!mounted) return;
+        setState(() => sugg = r.map((e) => Map<String, dynamic>.from(e as Map)).toList());
+      } catch (_) {}
+    });
+  }
+  void pickUser(Map<String, dynamic> u) {
+    setState(() {
+      recipientId = s(u['id']); name = s(u['name']); sugg = [];
+      rec.text = s(u['username']).isEmpty ? s(u['name']) : '@${s(u['username'])}';
+    });
+  }
   @override
   void initState() {
     super.initState();
@@ -88,9 +113,9 @@ class _SendState extends ConsumerState<SendScreen> {
     if (widget.prefill != null) { rec.text = widget.prefill!; WidgetsBinding.instance.addPostFrameCallback((_) => resolve()); }
   }
   Future<void> resolve() async {
-    if (rec.text.trim().isEmpty) return;
+    if (rec.text.trim().isEmpty || recipientId != null) return;
     await guard(context, () async {
-      final r = Map<String, dynamic>.from(await rpc('resolve_recipient', {'p_identifier': rec.text.trim()}) as Map);
+      final r = Map<String, dynamic>.from(await rpc('resolve_recipient', {'p_identifier': recKey}) as Map);
       setState(() => name = r['found'] == true ? s(r['name']) : null);
       if (r['found'] != true && mounted) context.toast('Bénéficiaire introuvable');
     });
@@ -107,14 +132,20 @@ class _SendState extends ConsumerState<SendScreen> {
     final ok = await confirmDialog(context, 'Confirmer le transfert', 'Envoyer ${money(a, cur)} à $name\nFrais: ${money(fee, cur)}\nTotal débité: ${money(a + fee, cur)}');
     if (!ok || !mounted) return;
     setState(() => busy = true);
-    final done = await guard(context, () async { await rpc('transfer_funds', {'p_recipient': rec.text.trim(), 'p_amount': a, 'p_currency': cur, 'p_note': note.text.trim().isEmpty ? null : note.text.trim(), 'p_idem': idem}); }, ok: L.t('success'));
+    final done = await guard(context, () async { await rpc('transfer_funds', {'p_recipient': recKey, 'p_amount': a, 'p_currency': cur, 'p_note': note.text.trim().isEmpty ? null : note.text.trim(), 'p_idem': idem}); }, ok: L.t('success'));
     if (mounted) { setState(() => busy = false); if (done) { refreshAll(ref); context.pop(); } }
   }
   @override
   Widget build(BuildContext context) {
     final p = ref.watch(paletteProvider);
     return KPage(title: L.t('send'), scroll: true, body: Column(children: [
-      KField(rec, 'E-mail, téléphone ou identifiant', icon: Icons.person_search, onChanged: (_) => setState(() => name = null)),
+      KField(rec, 'Nom, @utilisateur, e-mail ou téléphone', icon: Icons.person_search, onChanged: onType),
+      if (sugg.isNotEmpty) Container(margin: const EdgeInsets.only(bottom: 8), decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(14)), child: Column(children: [
+        for (final u in sugg) ListTile(dense: true, leading: KAvatar(url: u['avatar'] as String?, name: s(u['name']), radius: 16),
+          title: Text(s(u['name']), style: TextStyle(color: p.text, fontWeight: FontWeight.w600)),
+          subtitle: s(u['username']).isEmpty ? null : Text('@${s(u['username'])}', style: TextStyle(color: p.muted, fontSize: 12)),
+          onTap: () => pickUser(u)),
+      ])),
       Row(children: [
         Expanded(child: name != null ? Row(children: [Icon(Icons.verified, color: p.positive, size: 18), const SizedBox(width: 6), Flexible(child: Text(name!, style: TextStyle(color: p.text, fontWeight: FontWeight.w700)))]) : const SizedBox()),
         TextButton(onPressed: resolve, child: Text('Vérifier le bénéficiaire', style: TextStyle(color: p.primary))),

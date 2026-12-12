@@ -139,7 +139,7 @@ class _NavBar extends ConsumerWidget {
 void showPlusSheet(BuildContext context) {
   final items = <(IconData, String, String)>[
     (Icons.north_east, L.t('send'), '/send'), (Icons.qr_code_2, L.t('receive'), '/receive'), (Icons.south_west, L.t('deposit'), '/deposit'), (Icons.account_balance, L.t('withdraw'), '/withdraw'),
-    (Icons.qr_code_scanner, L.t('pay'), '/pay'), (Icons.request_page_outlined, L.t('request'), '/request'), (Icons.call_split, L.t('split'), '/split'), (Icons.bolt, L.t('services'), '/services'),
+    (Icons.qr_code_scanner, L.t('pay'), '/pay'), (Icons.request_page_outlined, L.t('request'), '/request'), (Icons.call_split, L.t('split'), '/split'), (Icons.bolt, L.t('services'), '/services'), (Icons.currency_exchange, 'Convertir', '/convert'),
     (Icons.autorenew, L.t('subscriptions'), '/subscriptions'), (Icons.emoji_events_outlined, L.t('rewards'), '/rewards'), (Icons.groups_outlined, L.t('referral'), '/referral'), (Icons.business_center_outlined, L.t('business'), '/business'),
   ];
   showModalBottomSheet(

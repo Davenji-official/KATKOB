@@ -31,6 +31,13 @@ String shortDate(dynamic iso) {
 
 const _codes = <String, String>{
   'INSUFFICIENT_FUNDS': 'Solde disponible insuffisant.',
+  'USERNAME_TAKEN': 'Ce nom d\'utilisateur est déjà pris.',
+  'USERNAME_INVALID': 'Nom invalide: 3 à 20 caractères (lettres minuscules, chiffres, _ et .).',
+  'CONVERT_DISABLED': 'La conversion est temporairement indisponible.',
+  'CONVERT_UNAVAILABLE': 'Taux de conversion non défini. Réessayez plus tard.',
+  'WALLET_NOT_FOUND': 'Portefeuille introuvable.',
+  'BALANCE_NOT_ZERO': 'Le solde du compte doit être à zéro avant la clôture.',
+  'TOKEN_INVALID': 'Lien expiré ou déjà utilisé.',
   'INSUFFICIENT_SAVINGS': 'Épargne insuffisante dans cet objectif.',
   'INSUFFICIENT_POINTS': 'Points insuffisants.',
   'RECIPIENT_NOT_FOUND': 'Bénéficiaire introuvable. Vérifiez l\'e-mail, le téléphone ou l\'identifiant.',

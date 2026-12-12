@@ -193,3 +193,10 @@ L'ancien écran admin n'affichait que les dossiers « en attente ». Un dossier 
 
 ## Si vos pièces restent introuvables
 Lancez les requêtes de diagnostic en commentaire à la fin du fichier 021 (dossiers existants, fichiers du stockage, et récupération de fichiers envoyés sans dossier).
+
+---
+# SPRINT 022 — Scan QR et outils de diagnostic ZiiroPay
+- `web/scan.html` : scan par caméra (Payer > « Scanner un QR avec la caméra »). Le QR d'une demande contient `katkob://pay/CODE` ; la page renvoie vers l'app avec le code (`#/pay?code=CODE`) et la recherche se lance seule.
+- `card-action` : nouvelles actions administrateur `diagnose` (test de connexion sans dépense) et `link_card` (relier une demande bloquée à l'identifiant de carte ZiiroPay). Lecture de la réponse de création plus tolérante (`cardId`, `data.cardId`...).
+- Admin > Cartes : boutons « Tester la connexion ZiiroPay » et « Relier une carte à une demande (secours) ».
+- Redéployer les Edge Functions après le push.

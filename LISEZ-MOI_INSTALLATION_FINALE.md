@@ -34,10 +34,14 @@ GitHub > Actions : « Déployer les Edge Functions Supabase » (Run workflow) et
 | 7 | Admin > Vérifications > Tous | Vos dossiers KYC avec miniatures |
 | 8 | Admin > Utilisateurs > fiche > Dossier complet | Page imprimable / PDF |
 | 9 | Code promo : créer puis activer | Réduction visible dans les frais |
+| 9b | Payer > « Scanner un QR avec la caméra » | Caméra, puis code rempli automatiquement |
 | 10 | **Première carte réelle** (argent réel) avec le montant minimum | Carte active ; infos visibles avec l'œil |
 
+## 6b. AVANT la première carte réelle : Admin > Cartes > « Tester la connexion ZiiroPay »
+Doit afficher [OK] partout : secrets, mode (LIVE = argent réel), connexion et solde principal, module Cartes opérationnel, webhook joignable. Si un point est [ERREUR], corrigez-le avant d'essayer. Si une carte reste « en cours de création » (confirmation du webhook absente), utilisez « Relier une carte à une demande (secours) » avec la référence de la demande et le card_id vu dans ZiiroPay.
+
 ## 7. À savoir (limites actuelles)
-- Scan de QR par la caméra : non inclus (nouvelle dépendance à valider). Le client saisit ou colle le code.
+- Scan de QR par la caméra : inclus via la page `web/scan.html` (aucune dépendance Flutter ajoutée). Fonctionne sur Chrome/Android (détecteur natif) et, ailleurs, via la bibliothèque jsQR chargée depuis cdnjs. Le code reste saisissable à la main.
 - Création / recharge / gel / clôture de carte chez ZiiroPay : jamais exécutées en production, donc à valider au test 10. En cas d'échec, envoyez-moi le résultat de :
   `select created_at, event_type, payload from provider_events where provider='card_issuer' order by created_at desc limit 10;`
 - Si le build GitHub échoue : copiez-moi le message d'erreur.

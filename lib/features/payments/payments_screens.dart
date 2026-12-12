@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../core/api.dart';
 import '../../core/i18n.dart';
 import '../../core/providers.dart';
@@ -115,10 +116,16 @@ class _PRState extends ConsumerState<PaymentRequestScreen> {
         ]))),
       ],
       Section('Mes demandes'),
-      asyncBody(ref.watch(payReqP), (rows) => rows.isEmpty ? Text(L.t('empty'), style: TextStyle(color: p.muted)) : Column(children: [
-        for (final r in rows) ListTile(contentPadding: EdgeInsets.zero, title: Text('${r['code']} · ${money(r['amount'], s(r['currency']))}', style: TextStyle(color: p.text)), subtitle: Text('${r['status']} · ${shortDate(r['created_at'])}', style: TextStyle(color: p.muted, fontSize: 12)),
-          trailing: r['status'] == 'en_attente' ? TextButton(onPressed: () async { await guard(context, () async { await rpc('cancel_payment_request', {'p_code': r['code']}); ref.invalidate(payReqP); }); }, child: const Text('Annuler')) : null),
-      ])),
+      asyncBody(ref.watch(payReqP), (all) {
+        final rows = all.where((r) => r['merchant_id'] == uid).toList();
+        if (rows.isEmpty) return Text(L.t('empty'), style: TextStyle(color: p.muted));
+        return Column(children: [
+          for (final r in rows) ListTile(contentPadding: EdgeInsets.zero, onTap: () => _showRequest(context, ref, r),
+            title: Text('${r['code']} · ${money(r['amount'], s(r['currency']))}', style: TextStyle(color: p.text)),
+            subtitle: Text('${r['status']} · ${shortDate(r['created_at'])}', style: TextStyle(color: p.muted, fontSize: 12)),
+            trailing: Icon(Icons.qr_code_2, color: r['status'] == 'en_attente' ? p.primary : p.muted)),
+        ]);
+      }),
     ]));
   }
 }
@@ -174,4 +181,31 @@ class _SplitState extends ConsumerState<SplitScreen> {
       ])),
     ]));
   }
+}
+
+// ---------- Détail d'une demande: code, QR, partage (tant qu'elle est valide) ----------
+void _showRequest(BuildContext context, WidgetRef ref, Map<String, dynamic> r) {
+  final p = ref.read(paletteProvider);
+  final code = s(r['code']);
+  final valid = r['status'] == 'en_attente';
+  final msg = 'Payez ${money(r['amount'], s(r['currency']))} sur KATKOB.\nCode de paiement: $code\n(KATKOB > Payer > saisir le code)';
+  Future<void> open(String url) async { try { await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication); } catch (_) {} }
+  showModalBottomSheet(context: context, isScrollControlled: true, backgroundColor: p.surface, shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    builder: (ctx) => SafeArea(child: SingleChildScrollView(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
+      Text(money(r['amount'], s(r['currency'])), style: TextStyle(color: p.primary, fontSize: 30, fontWeight: FontWeight.w800)),
+      if (s(r['note']).isNotEmpty) Text(s(r['note']), style: TextStyle(color: p.muted)),
+      const SizedBox(height: 4), Text('Statut: ${r['status']}', style: TextStyle(color: valid ? p.positive : p.muted, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 12),
+      if (valid) Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)), child: QrImageView(data: 'katkob://pay/$code', size: 200, backgroundColor: Colors.white))
+      else Text('Cette demande n\'est plus valide: le QR et le code sont désactivés.', textAlign: TextAlign.center, style: TextStyle(color: p.muted)),
+      const SizedBox(height: 10), SelectableText(code, style: TextStyle(color: p.text, fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: 2)),
+      const SizedBox(height: 10),
+      if (valid) Wrap(spacing: 8, runSpacing: 4, alignment: WrapAlignment.center, children: [
+        TextButton.icon(onPressed: () => copy(context, code), icon: const Icon(Icons.copy, size: 18), label: const Text('Copier le code')),
+        TextButton.icon(onPressed: () => copy(context, msg), icon: const Icon(Icons.content_copy, size: 18), label: const Text('Copier le message')),
+        TextButton.icon(onPressed: () => open('https://wa.me/?text=${Uri.encodeComponent(msg)}'), icon: const Icon(Icons.chat, size: 18), label: const Text('WhatsApp')),
+        TextButton.icon(onPressed: () => open('sms:?body=${Uri.encodeComponent(msg)}'), icon: const Icon(Icons.sms_outlined, size: 18), label: const Text('SMS')),
+      ]),
+      if (valid) TextButton(onPressed: () async { Navigator.pop(ctx); await guard(context, () async { await rpc('cancel_payment_request', {'p_code': code}); ref.invalidate(payReqP); }, ok: 'Demande annulée'); }, child: Text('Annuler cette demande', style: TextStyle(color: p.negative))),
+    ]))));
 }

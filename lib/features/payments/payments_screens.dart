@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -41,6 +42,24 @@ class _PayCodeState extends ConsumerState<PayCodeScreen> {
   final code = TextEditingController();
   M? info;
   bool busy = false;
+  @override
+  void initState() {
+    super.initState();
+    // Retour de la page de scan (web/scan.html): l'adresse contient #/pay?code=XXXX
+    final m = RegExp(r'[?&]code=([A-Za-z0-9_-]+)').firstMatch(Uri.base.fragment);
+    if (m != null) {
+      code.text = m.group(1)!;
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) lookup(); });
+    }
+  }
+  Future<void> scan() async {
+    final here = Uri.base;
+    final seg = here.pathSegments.isNotEmpty ? '${here.pathSegments.first}/' : '';
+    final url = kIsWeb
+        ? Uri(scheme: here.scheme, host: here.host, port: here.hasPort ? here.port : null, path: '/${seg}scan.html')
+        : Uri.https('davenji-official.github.io', '/KATKOB/scan.html');
+    try { await launchUrl(url, webOnlyWindowName: '_self'); } catch (_) { if (mounted) context.toast('Scan indisponible: saisissez le code'); }
+  }
   Future<void> lookup() async {
     var c = code.text.trim();
     if (c.contains('/')) c = c.split('/').last;
@@ -64,7 +83,9 @@ class _PayCodeState extends ConsumerState<PayCodeScreen> {
   Widget build(BuildContext context) {
     final p = ref.watch(paletteProvider);
     return KPage(title: L.t('pay'), scroll: true, body: Column(children: [
-      KField(code, 'Code de paiement (ex. PR1A2B3C4D5E)', icon: Icons.qr_code_2),
+      KButton('Scanner un QR avec la caméra', icon: Icons.qr_code_scanner, onPressed: scan),
+      const SizedBox(height: 8),
+      KField(code, 'Ou saisissez / collez le code (ex. PR1A2B3C4D5E)', icon: Icons.qr_code_2),
       KButton('Rechercher', loading: busy && info == null, onPressed: lookup),
       if (info != null) ...[
         const SizedBox(height: 16),

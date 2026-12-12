@@ -9,6 +9,7 @@ import '../../core/i18n.dart';
 import '../../core/providers.dart';
 import 'dart:async';
 import '../../shared/banners.dart';
+import '../../shared/seasonal_ribbon.dart';
 import '../../shared/brand.dart';
 import '../../shared/charts.dart';
 import '../../shared/phase.dart';
@@ -139,7 +140,7 @@ class _NavBar extends ConsumerWidget {
 void showPlusSheet(BuildContext context) {
   final items = <(IconData, String, String)>[
     (Icons.north_east, L.t('send'), '/send'), (Icons.qr_code_2, L.t('receive'), '/receive'), (Icons.south_west, L.t('deposit'), '/deposit'), (Icons.account_balance, L.t('withdraw'), '/withdraw'),
-    (Icons.qr_code_scanner, L.t('pay'), '/pay'), (Icons.request_page_outlined, L.t('request'), '/request'), (Icons.call_split, L.t('split'), '/split'), (Icons.bolt, L.t('services'), '/services'), (Icons.currency_exchange, 'Convertir', '/convert'),
+    (Icons.qr_code_scanner, L.t('pay'), '/pay'), (Icons.request_page_outlined, L.t('request'), '/request'), (Icons.call_split, L.t('split'), '/split'), (Icons.bolt, L.t('services'), '/services'), (Icons.currency_exchange, 'Convertir', '/convert'), (Icons.local_offer_outlined, 'Code promo', '/coupon'),
     (Icons.autorenew, L.t('subscriptions'), '/subscriptions'), (Icons.emoji_events_outlined, L.t('rewards'), '/rewards'), (Icons.groups_outlined, L.t('referral'), '/referral'), (Icons.business_center_outlined, L.t('business'), '/business'),
   ];
   showModalBottomSheet(
@@ -174,6 +175,7 @@ class HomeTab extends ConsumerWidget {
     return RefreshIndicator(
       onRefresh: () async => refreshAll(ref),
       child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
+        const SeasonalRibbon(),
         Row(children: [
           const KLogo(height: 34), const Spacer(),
           Stack(children: [

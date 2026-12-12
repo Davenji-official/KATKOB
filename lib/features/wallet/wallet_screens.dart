@@ -211,21 +211,27 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
   @override
   void dispose() { poll?.cancel(); super.dispose(); }
   Future<void> doQuote() async {
-    final a = num.tryParse(amount.text);
+    final a = num.tryParse(amount.text.trim().replaceAll(',', '.'));
     if (a == null || a <= 0) { setState(() { quote = null; quoteErr = null; }); return; }
     try {
-      final r = await rpc('quote_conversion', {'p_channel': provider, 'p_direction': widget.deposit ? 'deposit' : 'withdrawal', 'p_amount': a, 'p_paid_cur': 'HTG', 'p_wallet_cur': wallet});
+      final dir = widget.deposit ? 'deposit' : 'withdrawal';
+      // Portefeuille USD: le client saisit des USD, on calcule les gourdes à payer (dépôt) ou à recevoir (retrait).
+      final r = wallet == 'USD'
+          ? await rpc('quote_conversion_target', {'p_channel': provider, 'p_direction': dir, 'p_wallet_amount': a, 'p_wallet_cur': 'USD'})
+          : await rpc('quote_conversion', {'p_channel': provider, 'p_direction': dir, 'p_amount': a, 'p_paid_cur': 'HTG', 'p_wallet_cur': wallet});
       if (mounted) setState(() { quote = Map<String, dynamic>.from(r as Map); quoteErr = null; });
     } catch (e) { if (mounted) setState(() { quote = null; quoteErr = errMsg(e); }); }
   }
   Future<void> submit() async {
-    final a = num.tryParse(amount.text);
+    final a = num.tryParse(amount.text.trim().replaceAll(',', '.'));
     if (a == null || a <= 0) { context.toast('Montant invalide'); return; }
+    if (wallet == 'USD' && quote == null) { context.toast('Attendez le calcul du montant en gourdes'); return; }
+    final paid = wallet == 'USD' ? n(quote!['paid_amount']) : a;
     setState(() { busy = true; info = null; });
     try {
       final r = await callFn(widget.deposit ? 'request-deposit' : 'request-withdrawal', widget.deposit
-          ? {'provider': provider, 'amount': a, 'currency': 'HTG', 'phone': phone.text.trim(), 'target_currency': wallet, 'ussd': ussd}
-          : {'provider': provider, 'amount': a, 'currency': 'HTG', 'phone': phone.text.trim(), 'source_currency': wallet});
+          ? {'provider': provider, 'amount': paid, 'currency': 'HTG', 'phone': phone.text.trim(), 'target_currency': wallet, 'ussd': ussd}
+          : {'provider': provider, 'amount': paid, 'currency': 'HTG', 'phone': phone.text.trim(), 'source_currency': wallet});
       if (r['ok'] == true) {
         lastRef = s(r['reference']);
         info = widget.deposit ? 'Demande créée. Terminez le paiement: votre solde sera crédité automatiquement dès sa confirmation.' : (s(r['message']).isEmpty ? 'Retrait confirmé.' : s(r['message']));
@@ -266,7 +272,7 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
       Text(dep ? 'Portefeuille à créditer' : 'Portefeuille à débiter', style: TextStyle(color: p.muted, fontSize: 12)), const SizedBox(height: 6),
       Chips(const ['HTG', 'USD'], wallet, (v) { setState(() => wallet = v); doQuote(); }),
       const SizedBox(height: 12),
-      KField(amount, dep ? 'Montant payé (HTG)' : 'Montant à recevoir (HTG)', type: const TextInputType.numberWithOptions(decimal: true), icon: Icons.payments_outlined, onChanged: (_) => doQuote()),
+      KField(amount, wallet == 'USD' ? (dep ? 'Montant en USD que je veux recevoir' : 'Montant en USD à retirer de mon portefeuille') : (dep ? 'Montant payé (HTG)' : 'Montant à recevoir (HTG)'), type: const TextInputType.numberWithOptions(decimal: true), icon: wallet == 'USD' ? Icons.attach_money : Icons.payments_outlined, onChanged: (_) => doQuote()),
       if (dep) ...[
         Text('Mode de paiement', style: TextStyle(color: p.muted, fontSize: 12)), const SizedBox(height: 6),
         Chips(const ['page', 'ussd'], ussd ? 'ussd' : 'page', (v) => setState(() => ussd = v == 'ussd'), labelOf: (v) => v == 'page' ? 'Page de paiement' : 'Invite sur mon téléphone'),
@@ -278,6 +284,7 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
         if (quoteErr != null) Text(quoteErr!, style: TextStyle(color: p.negative)),
         if (q != null) ...[
           if (rate != null) Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Taux appliqué', style: TextStyle(color: p.muted)), Text('1 USD = ${n(rate)} HTG', style: TextStyle(color: p.text, fontWeight: FontWeight.w700))]),
+          if (wallet == 'USD' && q['paid_amount'] != null) Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(dep ? 'Vous payez (HTG)' : 'Vous recevez (HTG)', style: TextStyle(color: p.text, fontWeight: FontWeight.w800)), Text(money(q['paid_amount'], 'HTG'), style: TextStyle(color: p.primary, fontWeight: FontWeight.w800, fontSize: 18))]),
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(L.t('fees'), style: TextStyle(color: p.muted)), Text(money(q['fee'], 'HTG'), style: TextStyle(color: p.text, fontWeight: FontWeight.w700))]),
           const Divider(),
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(dep ? 'Crédité sur le portefeuille' : 'Débité du portefeuille', style: TextStyle(color: p.text, fontWeight: FontWeight.w800)), Text(money(dep ? q['wallet_amount'] : q['total_wallet'], wallet), style: TextStyle(color: p.primary, fontWeight: FontWeight.w800, fontSize: 18))]),

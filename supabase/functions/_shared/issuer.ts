@@ -80,7 +80,7 @@ export class HttpCardIssuer {
   /** La création inclut la recharge initiale (paramètre amount). Réponse: champs lus de façon tolérante; à valider en sandbox. */
   async createCard(p: { name: string; customerId: string; amount: number }) {
     const d = this.check(await this.call("POST", "api/bitvcard/create-nfc-card", { name: p.name, customer_id: p.customerId, amount: p.amount.toFixed(2) }), "Création refusée");
-    return { cardId: pick(d, "card_id", "data.card_id", "response.card_id", "response.card_detail.card_id", "data.card.card_id") as string | undefined, reference: pick(d, "reference", "data.reference", "response.reference", "response.card_detail.reference") as string | undefined, raw: d };
+    return { cardId: pick(d, "card_id", "cardId", "data.card_id", "data.cardId", "response.card_id", "response.cardId", "response.card_detail.card_id", "data.card.card_id", "response.card.card_id") as string | undefined, reference: pick(d, "reference", "data.reference", "response.reference", "response.card_detail.reference") as string | undefined, raw: d };
   }
   async details(cardId: string): Promise<CardDetails> {
     const d = this.check(await this.call("GET", "api/bitvcard/fetch-nfccard-detail", { card_id: cardId }), "Carte introuvable");

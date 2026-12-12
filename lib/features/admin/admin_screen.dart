@@ -234,6 +234,19 @@ class _CardsAdmin extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = ref.watch(paletteProvider);
     final prog = (ref.watch(settingsP).valueOrNull?['card_program'] as Map?) ?? {};
+    final conv = (ref.watch(settingsP).valueOrNull?['convert_rates'] as Map?) ?? {};
+    Future<void> setConv(Map<String, dynamic> change) async {
+      final reason = await promptDialog(context, 'Justification');
+      if (reason == null || reason.isEmpty || !context.mounted) return;
+      await guard(context, () async { await rpc('admin_set_setting', {'p_key': 'convert_rates', 'p_value': {...conv.cast<String, dynamic>(), ...change}, 'p_reason': reason}); ref.invalidate(settingsP); }, ok: 'Conversion mise à jour');
+    }
+    Future<void> editConvRate(String key, String label) async {
+      final v = await promptDialog(context, label, type: const TextInputType.numberWithOptions(decimal: true));
+      if (v == null || v.isEmpty || !context.mounted) return;
+      final nv = num.tryParse(v.replaceAll(',', '.'));
+      if (nv == null || nv <= 0) { context.toast('Taux invalide'); return; }
+      await setConv({key: nv});
+    }
     Future<void> editPricing(Map<String, dynamic> r) async {
       final cf = TextEditingController(text: '${r['creation_fee']}'), fu = TextEditingController(text: '${r['initial_funding']}'), ex = TextEditingController(text: '${r['extra_fee']}'), pc = TextEditingController(text: '${r['provider_cost']}'), rs = TextEditingController();
       bool inc = r['funding_included'] == true;
@@ -295,6 +308,13 @@ class _CardsAdmin extends ConsumerWidget {
         TextButton(onPressed: () => editFx(ch, 'deposit', rateOf(ch, 'deposit')), child: Text('Dépôt: ${rateOf(ch, 'deposit') ?? 'non défini'}')),
         TextButton(onPressed: () => editFx(ch, 'withdrawal', rateOf(ch, 'withdrawal')), child: Text('Retrait: ${rateOf(ch, 'withdrawal') ?? 'non défini'}')),
       ]))),
+      const Section('Conversion interne HTG / USD (portefeuille ⇄ portefeuille)'),
+      Text('Le client saisit un montant en USD. Vente: il donne des USD et reçoit des HTG au taux « USD → HTG ». Achat: il reçoit des USD et paie des HTG au taux « HTG → USD ». La commission se règle dans Frais (type « convert »).', style: TextStyle(color: p.muted, fontSize: 12)),
+      KCard(child: Column(children: [
+        SwitchListTile(contentPadding: EdgeInsets.zero, title: Text('Conversion activée', style: TextStyle(color: p.text)), value: conv['enabled'] != false, onChanged: (v) => setConv({'enabled': v})),
+        ListTile(contentPadding: EdgeInsets.zero, title: Text('USD → HTG: 1 USD donné = ${conv['usd_to_htg'] ?? 130} HTG reçus', style: TextStyle(color: p.text)), trailing: const Icon(Icons.edit, size: 18), onTap: () => editConvRate('usd_to_htg', 'HTG reçus pour 1 USD donné')),
+        ListTile(contentPadding: EdgeInsets.zero, title: Text('HTG → USD: 1 USD reçu = ${conv['htg_to_usd'] ?? 145} HTG payés', style: TextStyle(color: p.text)), trailing: const Icon(Icons.edit, size: 18), onTap: () => editConvRate('htg_to_usd', 'HTG payés pour 1 USD reçu')),
+      ])),
       const Section('Liquidités cartes'),
       KButton('Voir le solde du compte émetteur (USD)', secondary: true, icon: Icons.account_balance_wallet_outlined, onPressed: () => guard(context, () async {
         final r = await callFn('card-action', {'action': 'balance'});

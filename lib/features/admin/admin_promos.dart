@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api.dart';
 import '../../core/providers.dart';
 import '../../shared/seasonal_data.dart';
+import '../../shared/seasonal_fx.dart';
 import '../../shared/ui.dart';
 import '../wallet/coupon_screen.dart' show couponServices, couponScope;
 
@@ -71,10 +72,14 @@ class AdminPromos extends ConsumerWidget {
       Chips(const ['off', 'auto', 'manual'], mode, (v) => saveTheme(v, cur), labelOf: (v) => v == 'off' ? 'Désactivée' : v == 'auto' ? 'Automatique' : 'Manuelle'),
       if (mode == 'manual') ...[
         const SizedBox(height: 8),
-        Chips([for (final e in seasonalEvents) e.id], cur, (v) => saveTheme('manual', v), labelOf: (v) => '${seasonalById(v)?.emoji ?? ''} ${seasonalById(v)?.label ?? v}'),
+        Chips([for (final e in seasonalEvents) e.id], cur, (v) => saveTheme('manual', v), labelOf: (v) => seasonalById(v)?.label ?? v),
       ],
       const SizedBox(height: 6),
-      Text(active == null ? 'Ambiance active en ce moment: aucune.' : 'Ambiance active en ce moment: ${active.emoji} ${active.label}', style: TextStyle(color: p.text, fontWeight: FontWeight.w700)),
+      Text(active == null ? 'Ambiance active en ce moment: aucune.' : 'Ambiance active en ce moment: ${active.label}', style: TextStyle(color: p.text, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 6),
+      Text('Effets: guirlandes lumineuses sur les bords, décor suspendu, particules animées, scènes dans les coins et un passage spécial toutes les 5 minutes (Père Noël et ses rennes, sorcière, cupidon, lapin de Pâques) ou des feux d\'artifice. Les boutons et cartes reçoivent un ornement (neige, citrouille, cœur...). Chaque client peut couper les animations avec l\'icône étincelle du bandeau.', style: TextStyle(color: p.muted, fontSize: 12)),
+      const SizedBox(height: 6),
+      KButton('Voir le passage spécial maintenant', secondary: true, icon: Icons.play_arrow, onPressed: () => ref.read(fxPreviewProvider.notifier).state++),
       const SizedBox(height: 16),
       const Section('Codes promo'),
       Text('Le client saisit le code (« + » puis Code promo). Il obtient ensuite une réduction en % sur les FRAIS, pour les services choisis, pendant la durée indiquée. Touchez un code pour l\'activer ou le désactiver.', style: TextStyle(color: p.muted, fontSize: 12)),

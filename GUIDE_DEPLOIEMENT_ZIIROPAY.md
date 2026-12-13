@@ -234,7 +234,14 @@ Cause : `lib/shared/seasonal_fx.dart` utilisait `ValueListenable` sans l'importe
 - Pour chaque musique : **Écouter / Arrêter**, **Activer / Désactiver**, **Volume** (0 à 100), **Supprimer** (efface aussi le fichier). Vous pouvez en ajouter autant que vous voulez par ambiance; la première musique active est jouée en boucle.
 - Côté clients : la musique joue en boucle sur le **site web** tant que l'ambiance est active. Les navigateurs interdisent le son avant un premier toucher : elle démarre au premier toucher de l'écran. Chaque client peut la couper avec l'icône note du bandeau d'accueil (mémorisé).
 - Dans l'application Android installée, la musique n'est pas jouée (lecture prévue pour le site web uniquement).
-- Installation : exécuter le SQL `022_ambiance_music.sql` (inclus dans `RUN_ALL_SQL_018_A_022.sql`), ajouter les fichiers du zip, **`pubspec.yaml` inclus** (nouvelles dépendances `file_picker` et `web`). Le build GitHub télécharge les nouvelles dépendances tout seul.
+- Installation : exécuter le SQL `022_ambiance_music.sql` (inclus dans `RUN_ALL_SQL_018_A_022.sql`), ajouter les fichiers du zip, **`pubspec.yaml` inclus** (nouvelle dépendance `web`). Le build GitHub télécharge les nouvelles dépendances tout seul.
 
 ## Fichiers de ce sprint
 `pubspec.yaml`, `lib/shared/seasonal_fx.dart`, `seasonal_ribbon.dart`, `ambient_music.dart` (nouveau), `ambient_audio_stub.dart` (nouveau), `ambient_audio_web.dart` (nouveau), `lib/features/admin/admin_promos.dart`, `supabase/migrations/022_ambiance_music.sql` (nouveau).
+
+
+---
+# CORRECTIF BUILD ANDROID (CI #310)
+Le build web était réussi; le build APK a échoué à cause du plugin `file_picker` (incompatible avec la configuration Android actuelle: « compile against version 36 »).
+`file_picker` est retiré. Le choix du fichier audio se fait maintenant avec le sélecteur du navigateur (aucun plugin natif): **l'ajout d'une musique se fait depuis le site web** (panneau d'administration ouvert dans le navigateur, y compris celui du téléphone).
+Fichiers: `pubspec.yaml` (sans file_picker), `lib/features/admin/admin_promos.dart`, `lib/shared/picked_audio.dart`, `audio_picker.dart`, `audio_picker_stub.dart`, `audio_picker_web.dart` (nouveaux).

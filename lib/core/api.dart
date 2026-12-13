@@ -38,6 +38,7 @@ const _codes = <String, String>{
   'WALLET_NOT_FOUND': 'Portefeuille introuvable.',
   'BALANCE_NOT_ZERO': 'Le solde du compte doit être à zéro avant la clôture.',
   'TOKEN_INVALID': 'Lien expiré ou déjà utilisé.',
+  'SPLIT_SUM_MISMATCH': 'La somme des parts doit être égale au total.',
   'COUPON_INVALID': 'Code promo invalide.',
   'COUPON_EXPIRED': 'Ce code promo n\'est plus valable.',
   'COUPON_EXHAUSTED': 'Ce code promo a atteint sa limite d\'utilisation.',

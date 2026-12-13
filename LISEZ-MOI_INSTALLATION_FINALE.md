@@ -1,8 +1,8 @@
 # KATKOB — Installation finale (tout en un)
 
 ## 1. Base de données (2 minutes)
-Supabase > **SQL Editor** > collez **tout** le fichier `RUN_ALL_SQL_018_A_022.sql` > **Run**.
-(Il regroupe 018 à 022. Les fichiers 001 à 017 doivent déjà avoir été exécutés.)
+Supabase > **SQL Editor** > collez **tout** le fichier `RUN_ALL_SQL_018_A_023.sql` > **Run**.
+(Il regroupe 018 à 023. Les fichiers 001 à 017 doivent déjà avoir été exécutés.)
 
 ## 2. Code (GitHub)
 Décompressez `katkob-fix.zip`. Copiez **tout son contenu** dans la racine du dépôt (les chemins sont déjà ceux du dépôt) : sur GitHub, « Add file > Upload files », glissez les dossiers `lib`, `supabase`, `web`, `docs`, `.github` et confirmez le commit. Les fichiers existants sont remplacés.

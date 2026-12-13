@@ -245,3 +245,24 @@ Cause : `lib/shared/seasonal_fx.dart` utilisait `ValueListenable` sans l'importe
 Le build web était réussi; le build APK a échoué à cause du plugin `file_picker` (incompatible avec la configuration Android actuelle: « compile against version 36 »).
 `file_picker` est retiré. Le choix du fichier audio se fait maintenant avec le sélecteur du navigateur (aucun plugin natif): **l'ajout d'une musique se fait depuis le site web** (panneau d'administration ouvert dans le navigateur, y compris celui du téléphone).
 Fichiers: `pubspec.yaml` (sans file_picker), `lib/features/admin/admin_promos.dart`, `lib/shared/picked_audio.dart`, `audio_picker.dart`, `audio_picker_stub.dart`, `audio_picker_web.dart` (nouveaux).
+
+
+---
+# SPRINT 025 — Ambiances plus pro et fluides, musiques en liste, partage multi-participants
+
+## Décors qui ne gênent plus
+- La barre du bas (Accueil, Analyse, +, Cartes, Profil) n'est plus recouverte : plus aucune lumière ni décor dessus. Les scènes (sapin, citrouilles, trophée...) se posent **sur** la barre, et la neige s'accumule sur son bord (Noël, Hiver). Sur les écrans sans barre (envoi, paiement...), les scènes disparaissent : il reste les lumières fines des bords, les particules et les passages spéciaux.
+## Fluidité
+- Les dessins réutilisent leurs pinceaux au lieu d'en recréer des centaines à chaque image, moins de lumières, et une **qualité adaptative** : si l'appareil tombe sous ~22 images/s pendant 2 s, les effets s'allègent automatiquement (2 niveaux).
+## Musique
+- Plusieurs musiques par ambiance : lecture **dans l'ordre d'ajout** ou **au hasard** (choix dans Admin > Promos & ambiance > Musique d'ambiance).
+- Fondu d'entrée et de sortie : plus de coupure brusque, ni au bout d'une piste ni quand la liste est rechargée.
+- **Reprise exacte** : chaque appareil mémorise la piste et la position et reprend là où l'écoute s'est arrêtée.
+- **Pause automatique** quand l'utilisateur change d'application, verrouille l'écran ou quitte l'onglet ; reprise en douceur au retour.
+## Nouvelles ambiances spéciales (manuelles)
+Tempête / alerte météo (pluie, vent, éclairs discrets, nuages), Catastrophe / solidarité (ambiance sobre : bougies, ruban noir, lumières douces), Sport, Champion, Coupe du monde, Championnat (ballons, trophées, projecteurs, feux d'artifice, confettis). À activer en mode Manuel.
+## Partage de paiement
+- Participants trouvés par **nom, @utilisateur, e-mail ou téléphone**, avec suggestions pendant la frappe.
+- **Plusieurs participants**, **parts égales** ou **montants personnalisés** (la somme doit être égale au total ; bouton « Répartir également »).
+## Installation
+SQL `023_split_multi_music_modes.sql` (inclus dans `RUN_ALL_SQL_018_A_023.sql`), puis les fichiers du zip : `shell.dart`, `payments_screens.dart`, `admin_promos.dart`, `api.dart`, `seasonal_fx.dart`, `seasonal_data.dart`, `ambient_audio_web.dart`, `ambient_audio_stub.dart`, `ambient_music.dart`.

@@ -18,6 +18,7 @@ const seasonalEvents = <SeasonalEvent>[
   SeasonalEvent('halloween', 'Halloween', '🎃', 'Joyeux Halloween !', Color(0xFFFF6F00), Color(0xFF1B1405), Color(0xFF6A1B9A)),
   SeasonalEvent('thanksgiving', 'Thanksgiving', '🦃', 'Joyeux Thanksgiving !', Color(0xFFC2661F), Color(0xFFFFFFFF), Color(0xFFB26A00)),
   SeasonalEvent('black_friday', 'Black Friday', '🏷️', 'Black Friday : profitez des offres KATKOB !', Color(0xFFFF6D00), Color(0xFF1B1405), Color(0xFF616161)),
+  SeasonalEvent('paques', 'Pâques', '', 'Joyeuses Pâques !', Color(0xFF8E24AA), Color(0xFFFFFFFF), Color(0xFFFFB300)),
   SeasonalEvent('printemps', 'Printemps', '🌸', 'Bon printemps !', Color(0xFF43A047), Color(0xFFFFFFFF), Color(0xFFF06292)),
   SeasonalEvent('ete', 'Été', '☀️', 'Bel été avec KATKOB !', Color(0xFFFFB300), Color(0xFF1B1405), Color(0xFF00ACC1)),
   SeasonalEvent('automne', 'Automne', '🍂', 'Bel automne !', Color(0xFFEF6C00), Color(0xFFFFFFFF), Color(0xFF8D6E63)),
@@ -35,9 +36,19 @@ bool _inRange(DateTime d, int m1, int d1, int m2, int d2) {
 }
 
 /// Événement automatique selon la date (les fêtes passent avant les saisons).
+/// Dimanche de Pâques (algorithme de Meeus/Jones/Butcher).
+DateTime easterSunday(int y) {
+  final a = y % 19, b = y ~/ 100, c = y % 100, d = b ~/ 4, e = b % 4, f = (b + 8) ~/ 25, g = (b - f + 1) ~/ 3;
+  final h = (19 * a + b - d - g + 15) % 30, i = c ~/ 4, k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = (a + 11 * h + 22 * l) ~/ 451;
+  final month = (h + l - 7 * m + 114) ~/ 31, day = ((h + l - 7 * m + 114) % 31) + 1;
+  return DateTime(y, month, day);
+}
+
 String? autoEventId(DateTime now) {
   final y = now.year;
   final day = DateTime(y, now.month, now.day);
+  final easter = easterSunday(y);
+  if (!day.isBefore(easter.subtract(const Duration(days: 6))) && !day.isAfter(easter.add(const Duration(days: 1)))) return 'paques';
   final firstThursday = 1 + ((4 - DateTime(y, 11, 1).weekday) % 7);
   final thanks = DateTime(y, 11, firstThursday + 21);
   if (!day.isBefore(thanks.subtract(const Duration(days: 3))) && !day.isAfter(thanks)) return 'thanksgiving';

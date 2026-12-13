@@ -1,3 +1,4 @@
+import 'seasonal_fx.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -165,7 +166,7 @@ class KatkobCard extends ConsumerWidget {
     final cents = ((amount - whole) * 100).round().toString().padLeft(2, '0');
     final grouped = whole.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (m) => ',');
     final sym = currency == 'USD' ? r'$' : 'G ';
-    return SizedBox(
+    return SeasonalAdorn(badge: true, badgeRight: true, child: SizedBox(
       height: height,
       child: LayoutBuilder(builder: (ctx, bc) {
         final w = bc.maxWidth;
@@ -200,6 +201,6 @@ class KatkobCard extends ConsumerWidget {
           )),
         ]);
       }),
-    );
+    ));
   }
 }

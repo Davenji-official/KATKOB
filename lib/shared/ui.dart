@@ -7,6 +7,7 @@ import '../core/api.dart';
 import '../core/i18n.dart';
 import '../core/providers.dart';
 import '../core/theme.dart';
+import 'seasonal_fx.dart';
 
 extension Ctx on BuildContext {
   void toast(String m) => ScaffoldMessenger.of(this).showSnackBar(SnackBar(content: Text(m), behavior: SnackBarBehavior.floating));
@@ -39,14 +40,14 @@ class KCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = ref.watch(paletteProvider);
-    return Container(
+    return SeasonalAdorn(child: Container(
       decoration: BoxDecoration(color: gradient == null ? (color ?? p.surface) : null, gradient: gradient, borderRadius: BorderRadius.circular(radius)),
       child: Material(
         color: Colors.transparent,
         borderRadius: BorderRadius.circular(radius),
         child: InkWell(borderRadius: BorderRadius.circular(radius), onTap: onTap, child: Padding(padding: pad, child: child)),
       ),
-    );
+    ));
   }
 }
 
@@ -79,7 +80,7 @@ class KButton extends ConsumerWidget {
     final p = ref.watch(paletteProvider);
     final bg = secondary ? p.surface2 : p.primary;
     final fg = secondary ? p.text : p.onPrimary;
-    return SizedBox(
+    return SeasonalAdorn(badge: true, child: SizedBox(
       width: double.infinity,
       height: 54,
       child: FilledButton(
@@ -89,7 +90,7 @@ class KButton extends ConsumerWidget {
             ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: fg))
             : Row(mainAxisAlignment: MainAxisAlignment.center, children: [if (icon != null) ...[Icon(icon, size: 20), const SizedBox(width: 8)], Text(label, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16))]),
       ),
-    );
+    ));
   }
 }
 

@@ -32,18 +32,40 @@ jobs:
           --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
       - name: Écran de chargement du site
         run: python3 tools/add_splash.py
-      - name: Build APK (release)
-        run: >
-          flutter build apk --release
-          --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }}
-          --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
-      - name: Build AAB (release)
-        run: >
-          flutter build appbundle --release
-          --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }}
-          --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+      - uses: actions/upload-artifact@v4
+        with: { name: katkob-web, path: build/web }
+      - name: Préparer GitHub Pages
+        if: github.ref == 'refs/heads/main'
+        run: |
+          [ -n "${{ vars.CUSTOM_DOMAIN }}" ] && echo "${{ vars.CUSTOM_DOMAIN }}" > build/web/CNAME || true
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
+        with: { path: build/web }
+      - name: Build APK (release) — 3 essais, n'empêche pas la publication du site
+        id: apk
+        continue-on-error: true
+        run: |
+          n=0
+          until flutter build apk --release --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}; do
+            n=$((n+1))
+            if [ "$n" -ge 3 ]; then exit 1; fi
+            echo "Tentative $n échouée (réseau), nouvel essai dans 90 secondes"
+            sleep 90
+          done
+      - name: Build AAB (release) — 3 essais, n'empêche pas la publication du site
+        id: aab
+        continue-on-error: true
+        run: |
+          n=0
+          until flutter build appbundle --release --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}; do
+            n=$((n+1))
+            if [ "$n" -ge 3 ]; then exit 1; fi
+            echo "Tentative $n échouée (réseau), nouvel essai dans 90 secondes"
+            sleep 90
+          done
 
       - name: Signer avec la clé de production (si les secrets existent)
+        if: steps.apk.outcome == 'success' && steps.aab.outcome == 'success'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -63,6 +85,7 @@ jobs:
           fi
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: katkob-android
           path: |
@@ -70,15 +93,9 @@ jobs:
             build/katkob-release-signed.aab
             build/katkob-release-debugkey.apk
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
-        with: { name: katkob-web, path: build/web }
-      - name: Préparer GitHub Pages
-        if: github.ref == 'refs/heads/main'
-        run: |
-          [ -n "${{ vars.CUSTOM_DOMAIN }}" ] && echo "${{ vars.CUSTOM_DOMAIN }}" > build/web/CNAME || true
-      - uses: actions/upload-pages-artifact@v3
-        if: github.ref == 'refs/heads/main'
-        with: { path: build/web }
+      - name: Avertissement Android
+        if: steps.apk.outcome != 'success' || steps.aab.outcome != 'success'
+        run: echo "::warning::Le build Android a échoué (réseau ou configuration). Le site web est quand même publié."
 
   deploy-pages:
     needs: build

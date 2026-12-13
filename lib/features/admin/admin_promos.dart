@@ -1,7 +1,10 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions;
 import '../../core/api.dart';
 import '../../core/providers.dart';
+import '../../shared/ambient_music.dart';
 import '../../shared/seasonal_data.dart';
 import '../../shared/seasonal_fx.dart';
 import '../../shared/ui.dart';
@@ -81,6 +84,8 @@ class AdminPromos extends ConsumerWidget {
       const SizedBox(height: 6),
       KButton('Voir le passage spécial maintenant', secondary: true, icon: Icons.play_arrow, onPressed: () => ref.read(fxPreviewProvider.notifier).state++),
       const SizedBox(height: 16),
+      const _MusicManager(),
+      const SizedBox(height: 16),
       const Section('Codes promo'),
       Text('Le client saisit le code (« + » puis Code promo). Il obtient ensuite une réduction en % sur les FRAIS, pour les services choisis, pendant la durée indiquée. Touchez un code pour l\'activer ou le désactiver.', style: TextStyle(color: p.muted, fontSize: 12)),
       const SizedBox(height: 8),
@@ -103,6 +108,118 @@ class AdminPromos extends ConsumerWidget {
           ]),
         )),
       ])),
+    ]);
+  }
+}
+
+
+// ---------- Musiques d'ambiance: ajout depuis l'appareil, écoute, activation, volume, suppression ----------
+class _MusicManager extends ConsumerStatefulWidget {
+  const _MusicManager();
+  @override
+  ConsumerState<_MusicManager> createState() => _MusicManagerState();
+}
+
+class _MusicManagerState extends ConsumerState<_MusicManager> {
+  String ev = 'noel';
+  bool busy = false;
+  String? playing;
+  final AmbientAudio _prev = createAmbientAudio();
+  late Future<Rows> _f = _load();
+
+  Future<Rows> _load() => sb.from('ambiance_music').select().eq('event_id', ev).order('created_at');
+  void reload() {
+    ref.invalidate(activeMusicProvider);
+    setState(() { _f = _load(); });
+  }
+
+  @override
+  void dispose() {
+    _prev.stop();
+    super.dispose();
+  }
+
+  Future<void> add() async {
+    final r = await FilePicker.platform.pickFiles(type: FileType.audio, withData: true);
+    if (r == null || r.files.isEmpty || !mounted) return;
+    final f = r.files.first;
+    final bytes = f.bytes;
+    if (bytes == null) { context.toast('Lecture du fichier impossible'); return; }
+    if (bytes.length > 15 * 1024 * 1024) { context.toast('Fichier trop lourd (15 Mo maximum)'); return; }
+    final title = await promptDialog(context, 'Titre de la musique', hint: f.name);
+    if (title == null || !mounted) return;
+    final ext = (f.extension ?? 'mp3').toLowerCase();
+    const mimes = {'mp3': 'audio/mpeg', 'm4a': 'audio/mp4', 'aac': 'audio/aac', 'ogg': 'audio/ogg', 'oga': 'audio/ogg', 'wav': 'audio/wav', 'webm': 'audio/webm'};
+    final safe = f.name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9._-]'), '_');
+    final path = 'music/$ev/${DateTime.now().millisecondsSinceEpoch}_$safe';
+    setState(() => busy = true);
+    final ok = await guard(context, () async {
+      await sb.storage.from('ambiance-audio').uploadBinary(path, bytes, fileOptions: FileOptions(contentType: mimes[ext] ?? 'audio/mpeg', upsert: false));
+      await rpc('admin_add_music', {'p_event': ev, 'p_title': title.isEmpty ? f.name : title, 'p_path': path, 'p_volume': 0.5});
+    }, ok: 'Musique ajoutée');
+    if (mounted) { setState(() => busy = false); if (ok) reload(); }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ref.watch(paletteProvider);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Section('Musique d\'ambiance'),
+      Text('Ajoutez un fichier audio (MP3, M4A, OGG, WAV; 15 Mo maximum) depuis votre appareil pour une ambiance. Il est joué en boucle pour tous les clients sur le site web pendant que l\'ambiance est active. Les navigateurs démarrent le son au premier toucher de l\'écran. Chaque client peut couper la musique avec l\'icône note du bandeau.', style: TextStyle(color: p.muted, fontSize: 12)),
+      const SizedBox(height: 8),
+      Chips([for (final e in seasonalEvents) e.id], ev, (v) { _prev.stop(); setState(() { ev = v; playing = null; _f = _load(); }); }, labelOf: (v) => seasonalById(v)?.label ?? v),
+      const SizedBox(height: 8),
+      KButton('Ajouter une musique depuis mon appareil', icon: Icons.upload_file, loading: busy, onPressed: add),
+      FutureBuilder<Rows>(future: _f, builder: (c, snap) {
+        if (snap.connectionState != ConnectionState.done) return const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator()));
+        final rows = snap.data ?? [];
+        if (rows.isEmpty) return Padding(padding: const EdgeInsets.only(top: 8), child: Text('Aucune musique pour cette ambiance.', style: TextStyle(color: p.muted)));
+        return Column(children: [
+          for (final r in rows) Padding(padding: const EdgeInsets.only(top: 8), child: KCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${r['title']}', style: TextStyle(color: p.text, fontWeight: FontWeight.w800)),
+            Text('${r['active'] == true ? 'Active' : 'Désactivée'} · volume ${(n(r['volume']) * 100).round()} %', style: TextStyle(color: r['active'] == true ? p.positive : p.muted, fontSize: 12)),
+            Wrap(spacing: 2, children: [
+              TextButton.icon(
+                icon: Icon(playing == s(r['id']) ? Icons.stop : Icons.play_arrow, size: 18),
+                label: Text(playing == s(r['id']) ? 'Arrêter' : 'Écouter'),
+                onPressed: () {
+                  if (playing == s(r['id'])) { _prev.stop(); setState(() => playing = null); }
+                  else { _prev.play(musicUrl(s(r['storage_path'])), n(r['volume']).toDouble()); setState(() => playing = s(r['id'])); }
+                },
+              ),
+              TextButton(
+                child: Text(r['active'] == true ? 'Désactiver' : 'Activer'),
+                onPressed: () async {
+                  final ok = await guard(context, () async { await rpc('admin_set_music', {'p_id': r['id'], 'p_active': r['active'] != true, 'p_volume': null, 'p_title': null}); }, ok: 'Mis à jour');
+                  if (ok && mounted) reload();
+                },
+              ),
+              TextButton(
+                child: const Text('Volume'),
+                onPressed: () async {
+                  final v = await promptDialog(context, 'Volume de 0 à 100', hint: '${(n(r['volume']) * 100).round()}', type: TextInputType.number);
+                  final pv = num.tryParse(v ?? '');
+                  if (pv == null || pv < 0 || pv > 100 || !mounted) return;
+                  final ok = await guard(context, () async { await rpc('admin_set_music', {'p_id': r['id'], 'p_active': null, 'p_volume': pv / 100, 'p_title': null}); }, ok: 'Volume enregistré');
+                  if (ok && mounted) reload();
+                },
+              ),
+              TextButton(
+                child: Text('Supprimer', style: TextStyle(color: p.negative)),
+                onPressed: () async {
+                  if (!await confirmDialog(context, 'Supprimer cette musique ?', 'Le fichier sera effacé définitivement.') || !mounted) return;
+                  if (playing == s(r['id'])) { _prev.stop(); playing = null; }
+                  final ok = await guard(context, () async {
+                    final path = '${await rpc('admin_delete_music', {'p_id': r['id']})}';
+                    if (path.isNotEmpty && path != 'null') { await sb.storage.from('ambiance-audio').remove([path]); }
+                  }, ok: 'Musique supprimée');
+                  if (ok && mounted) reload();
+                },
+              ),
+            ]),
+          ]))),
+        ]);
+      }),
     ]);
   }
 }

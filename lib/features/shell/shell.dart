@@ -9,6 +9,7 @@ import '../../core/i18n.dart';
 import '../../core/providers.dart';
 import 'dart:async';
 import '../../shared/banners.dart';
+import '../../shared/seasonal_fx.dart';
 import '../../shared/seasonal_ribbon.dart';
 import '../../shared/brand.dart';
 import '../../shared/charts.dart';
@@ -114,6 +115,12 @@ class _NavBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = ref.watch(paletteProvider);
+    // Indique aux décors de fête où se trouve la barre (ils se posent dessus au lieu de la recouvrir).
+    final visible = ModalRoute.of(context)?.isCurrent ?? true;
+    final reserve = visible ? 78.0 + MediaQuery.of(context).padding.bottom : 0.0;
+    if (ref.read(navReserveProvider) != reserve) {
+      Future.microtask(() { if (context.mounted) { ref.read(navReserveProvider.notifier).state = reserve; } });
+    }
     Widget item(int i, IconData ic, String label) => Expanded(
           child: InkWell(
             borderRadius: BorderRadius.circular(24), onTap: () => ref.read(tabProvider.notifier).state = i,
@@ -124,7 +131,7 @@ class _NavBar extends ConsumerWidget {
           ),
         );
     return SafeArea(
-      child: Container(
+      child: SeasonalAdorn(child: Container(
         margin: const EdgeInsets.fromLTRB(16, 0, 16, 10), padding: const EdgeInsets.all(6),
         decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(30)),
         child: Row(children: [
@@ -132,7 +139,7 @@ class _NavBar extends ConsumerWidget {
           Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: GestureDetector(onTap: () => showPlusSheet(context), child: Container(width: 52, height: 52, decoration: BoxDecoration(color: p.accent, shape: BoxShape.circle), child: Icon(Icons.add, color: p.dark ? p.bg : Colors.white, size: 30)))),
           item(2, Icons.credit_card_rounded, L.t('cards')), item(3, Icons.person_rounded, L.t('settings')),
         ]),
-      ),
+      )),
     );
   }
 }

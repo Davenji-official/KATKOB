@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -158,27 +159,160 @@ class SplitScreen extends ConsumerStatefulWidget {
   ConsumerState<SplitScreen> createState() => _SplitState();
 }
 class _SplitState extends ConsumerState<SplitScreen> {
-  final title = TextEditingController(), total = TextEditingController(), people = TextEditingController();
+  final title = TextEditingController(), total = TextEditingController(), find = TextEditingController();
   String cur = 'HTG';
+  String mode = 'equal';
   bool busy = false;
+  final List<Map<String, dynamic>> parts = [];
+  final Map<String, TextEditingController> shareCtl = {};
+  List<Map<String, dynamic>> sugg = [];
+  Timer? deb;
+
+  @override
+  void dispose() {
+    deb?.cancel();
+    for (final c in shareCtl.values) { c.dispose(); }
+    title.dispose();
+    total.dispose();
+    find.dispose();
+    super.dispose();
+  }
+
+  num get totalNum => num.tryParse(total.text.trim().replaceAll(',', '.')) ?? 0;
+  num shareOf(Map<String, dynamic> p) => num.tryParse((shareCtl[s(p['key'])]?.text ?? '').trim().replaceAll(',', '.')) ?? 0;
+  num get assigned => parts.fold<num>(0, (a, p) => a + shareOf(p));
+
+  void onFind(String v) {
+    setState(() {});
+    deb?.cancel();
+    final q = v.trim();
+    if (q.length < 2) { if (sugg.isNotEmpty) { setState(() => sugg = []); } return; }
+    deb = Timer(const Duration(milliseconds: 300), () async {
+      try {
+        final r = await rpc('search_users', {'p_q': q}) as List;
+        if (!mounted) return;
+        setState(() => sugg = r.map((e) => Map<String, dynamic>.from(e as Map)).where((u) => !parts.any((p) => p['id'] == u['id'])).toList());
+      } catch (_) {}
+    });
+  }
+
+  void add(Map<String, dynamic> p) {
+    final key = s(p['key']);
+    if (parts.any((x) => x['key'] == key)) return;
+    setState(() {
+      parts.add(p);
+      shareCtl[key] = TextEditingController();
+      sugg = [];
+      find.clear();
+    });
+  }
+
+  void addUser(Map<String, dynamic> u) => add({'key': s(u['id']), 'id': s(u['id']), 'name': s(u['name']), 'username': s(u['username'])});
+
+  void addTyped() {
+    final q = find.text.trim();
+    if (q.length < 3) return;
+    add({'key': 'q:${q.toLowerCase()}', 'q': q, 'name': q, 'username': ''});
+  }
+
+  void removeAt(int i) {
+    final key = s(parts[i]['key']);
+    setState(() {
+      parts.removeAt(i);
+      shareCtl.remove(key)?.dispose();
+    });
+  }
+
+  /// Remplit les montants personnalisés avec une répartition égale (le dernier prend l'arrondi).
+  void equalize() {
+    if (parts.isEmpty || totalNum <= 0) return;
+    final base = (totalNum / parts.length * 100).floor() / 100;
+    final last = double.parse((totalNum - base * (parts.length - 1)).toStringAsFixed(2));
+    setState(() {
+      for (var i = 0; i < parts.length; i++) { shareCtl[s(parts[i]['key'])]!.text = (i == parts.length - 1 ? last : base).toStringAsFixed(2); }
+    });
+  }
+
+  Future<void> create() async {
+    final tot = num.tryParse(total.text.trim().replaceAll(',', '.'));
+    if (title.text.trim().isEmpty) { context.toast('Donnez un titre au partage'); return; }
+    if (tot == null || tot <= 0) { context.toast('Montant total invalide'); return; }
+    if (parts.isEmpty) { context.toast('Ajoutez au moins un participant'); return; }
+    if (mode == 'custom' && (assigned - tot).abs() > 0.004) { context.toast('La somme des parts doit être égale au total'); return; }
+    final list = <Map<String, dynamic>>[
+      for (final p in parts) {
+        if (p['id'] != null) 'id': p['id'] else 'q': p['q'],
+        if (mode == 'custom') 'share': shareOf(p),
+      },
+    ];
+    setState(() => busy = true);
+    final ok = await guard(context, () async {
+      await rpc('create_split_v2', {'p_title': title.text.trim(), 'p_total': tot, 'p_currency': cur, 'p_parts': list, 'p_mode': mode, 'p_days': 7});
+      ref.invalidate(splitsP);
+    }, ok: 'Partage créé, les participants sont notifiés.');
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      if (ok) {
+        title.clear();
+        total.clear();
+        find.clear();
+        for (final c in shareCtl.values) { c.dispose(); }
+        shareCtl.clear();
+        parts.clear();
+        sugg = [];
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = ref.watch(paletteProvider);
+    final typed = find.text.trim();
     return KPage(title: L.t('split'), scroll: true, body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       KCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Nouveau partage', style: TextStyle(color: p.text, fontWeight: FontWeight.w800, fontSize: 16)), const SizedBox(height: 10),
         KField(title, 'Titre (ex. Dîner)', icon: Icons.title),
-        KField(total, 'Total à collecter', type: const TextInputType.numberWithOptions(decimal: true), icon: Icons.payments_outlined),
-        Chips(const ['HTG', 'USD'], cur, (v) => setState(() => cur = v)), const SizedBox(height: 12),
-        KField(people, 'Participants (e-mails ou téléphones, séparés par des virgules)', lines: 2, icon: Icons.group_add_outlined),
-        KButton('Créer le partage', loading: busy, onPressed: () async {
-          setState(() => busy = true);
-          final ok = await guard(context, () async {
-            await rpc('create_split', {'p_title': title.text.trim(), 'p_total': num.parse(total.text), 'p_currency': cur, 'p_identifiers': people.text.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList(), 'p_days': 7});
-            ref.invalidate(splitsP);
-          }, ok: 'Partage créé, les participants sont notifiés.');
-          if (mounted) { setState(() => busy = false); if (ok) { title.clear(); total.clear(); people.clear(); } }
-        }),
+        KField(total, 'Total à collecter', type: const TextInputType.numberWithOptions(decimal: true), icon: Icons.payments_outlined, onChanged: (_) => setState(() {})),
+        Chips(const ['HTG', 'USD'], cur, (v) => setState(() => cur = v)), const SizedBox(height: 14),
+        Text('Participants', style: TextStyle(color: p.text, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 6),
+        KField(find, 'Rechercher: nom, @utilisateur, e-mail ou téléphone', icon: Icons.person_search, onChanged: onFind),
+        if (sugg.isNotEmpty) Container(margin: const EdgeInsets.only(bottom: 8), decoration: BoxDecoration(color: p.surface2, borderRadius: BorderRadius.circular(14)), child: Column(children: [
+          for (final u in sugg) ListTile(dense: true,
+            leading: KAvatar(url: u['avatar'] as String?, name: s(u['name']), radius: 16),
+            title: Text(s(u['name']), style: TextStyle(color: p.text, fontWeight: FontWeight.w600)),
+            subtitle: Text(u['via'] == 'email' ? 'trouvé par e-mail' : (u['via'] == 'phone' ? 'trouvé par téléphone' : (s(u['username']).isEmpty ? '' : '@${s(u['username'])}')), style: TextStyle(color: p.muted, fontSize: 12)),
+            onTap: () => addUser(u)),
+        ])),
+        if (typed.length >= 3 && sugg.isEmpty) Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: addTyped, icon: const Icon(Icons.add, size: 18), label: Text('Ajouter « $typed » tel quel'))),
+        if (parts.isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text('Aucun participant pour le moment. Vous pouvez en ajouter autant que vous voulez.', style: TextStyle(color: p.muted, fontSize: 12))),
+        for (var i = 0; i < parts.length; i++) ListTile(
+          contentPadding: EdgeInsets.zero, dense: true,
+          leading: CircleAvatar(radius: 16, backgroundColor: p.surface2, child: Icon(Icons.person, size: 18, color: p.primary)),
+          title: Text(s(parts[i]['name']), style: TextStyle(color: p.text, fontWeight: FontWeight.w600)),
+          subtitle: s(parts[i]['username']).isEmpty ? null : Text('@${s(parts[i]['username'])}', style: TextStyle(color: p.muted, fontSize: 12)),
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (mode == 'custom') SizedBox(width: 104, child: TextField(
+              controller: shareCtl[s(parts[i]['key'])],
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              style: TextStyle(color: p.text),
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(isDense: true, hintText: '0.00', suffixText: cur),
+            )),
+            IconButton(icon: Icon(Icons.close, color: p.muted), onPressed: () => removeAt(i)),
+          ]),
+        ),
+        const SizedBox(height: 10),
+        Chips(const ['equal', 'custom'], mode, (v) => setState(() => mode = v), labelOf: (v) => v == 'equal' ? 'Parts égales' : 'Montants personnalisés'),
+        const SizedBox(height: 6),
+        if (mode == 'equal' && parts.isNotEmpty && totalNum > 0) Text('Chaque participant paie environ ${money(totalNum / parts.length, cur)} (le dernier prend l\'arrondi).', style: TextStyle(color: p.muted, fontSize: 12)),
+        if (mode == 'custom') Row(children: [
+          Expanded(child: Text('Réparti: ${money(assigned, cur)} sur ${money(totalNum, cur)} · reste ${money(totalNum - assigned, cur)}', style: TextStyle(color: (assigned - totalNum).abs() < 0.005 ? p.positive : p.negative, fontSize: 12))),
+          TextButton(onPressed: equalize, child: const Text('Répartir également')),
+        ]),
+        const SizedBox(height: 8),
+        KButton('Créer le partage', loading: busy, onPressed: create),
       ])),
       Section('Mes partages'),
       asyncBody(ref.watch(splitsP), (rows) => rows.isEmpty ? Text(L.t('empty'), style: TextStyle(color: p.muted)) : Column(children: [

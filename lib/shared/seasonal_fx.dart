@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
@@ -24,8 +25,15 @@ const _flyDur = <String, double>{'noel': 16.0, 'halloween': 13.0, 'saint_valenti
 const _flyFirst = 12.0;     // premier passage 12 s après l'ouverture
 const _flyEvery = 300.0;    // puis toutes les 5 minutes
 
-Paint _fill(Color c) => Paint()..color = c..style = PaintingStyle.fill;
-Paint _stroke(Color c, double w) => Paint()..color = c..style = PaintingStyle.stroke..strokeWidth = w..strokeCap = StrokeCap.round;
+// Deux pinceaux réutilisés (aucune allocation à chaque image = animation plus fluide). Chaque appel modifie puis renvoie
+// le même objet: ne jamais garder le résultat d'un appel pendant qu'un autre appel est fait.
+final Paint _fp = Paint()..style = PaintingStyle.fill;
+final Paint _sp = Paint()..style = PaintingStyle.stroke..strokeCap = StrokeCap.round;
+Paint _fill(Color c) { _fp.color = c; return _fp; }
+Paint _stroke(Color c, double w) { _sp.color = c; _sp.strokeWidth = w; return _sp; }
+
+/// Hauteur occupée par la barre de navigation du bas quand elle est visible (0 = aucune). Les décors ne la recouvrent jamais.
+final navReserveProvider = StateProvider<double>((ref) => 0);
 
 final Map<String, TextPainter> _tpCache = {};
 TextPainter _tp(String text, double size, Color color) {
@@ -69,9 +77,9 @@ void _flake(Canvas c, Offset o, double r, Color col, double rot) {
   c.restore();
 }
 
-void _bulb(Canvas c, Offset o, Color col, double a) {
+void _bulb(Canvas c, Offset o, Color col, double a, [bool glow = true]) {
   final aa = a.clamp(0.0, 1.0);
-  c.drawCircle(o, 7, _fill(col.withOpacity(0.22 * aa)));
+  if (glow) { c.drawCircle(o, 7, _fill(col.withOpacity(0.22 * aa))); }
   c.drawCircle(o, 3.4, _fill(col.withOpacity(0.5 + 0.5 * aa)));
   c.drawCircle(o.translate(-1, -1), 1.1, _fill(Colors.white.withOpacity(0.7 * aa)));
 }
@@ -355,6 +363,108 @@ void _tag(Canvas c, Offset o, double s, Color col, String text, double rot) {
   c.restore();
 }
 
+
+// ------------------------------------------------------------------ formes sport / météo / recueillement
+void _ball(Canvas c, Offset o, double r, double rot) {
+  c.drawCircle(o, r, _fill(Colors.white));
+  c.save();
+  c.translate(o.dx, o.dy);
+  c.rotate(rot);
+  final pent = Path();
+  for (var i = 0; i < 5; i++) {
+    final a = -math.pi / 2 + i * 2 * math.pi / 5;
+    final x = math.cos(a) * r * 0.36, y = math.sin(a) * r * 0.36;
+    if (i == 0) { pent.moveTo(x, y); } else { pent.lineTo(x, y); }
+  }
+  pent.close();
+  c.drawPath(pent, _fill(Colors.black87));
+  for (var i = 0; i < 5; i++) {
+    final a = -math.pi / 2 + i * 2 * math.pi / 5;
+    c.drawLine(Offset(math.cos(a) * r * 0.36, math.sin(a) * r * 0.36), Offset(math.cos(a) * r * 0.74, math.sin(a) * r * 0.74), _stroke(Colors.black54, math.max(1.0, r * 0.08)));
+    c.drawCircle(Offset(math.cos(a) * r * 0.86, math.sin(a) * r * 0.86), r * 0.15, _fill(Colors.black87));
+  }
+  c.restore();
+  c.drawCircle(o, r, _stroke(Colors.black26, 1));
+}
+
+void _basket(Canvas c, Offset o, double r, double rot) {
+  c.drawCircle(o, r, _fill(const Color(0xFFEF6C00)));
+  c.save();
+  c.translate(o.dx, o.dy);
+  c.rotate(rot);
+  c.clipPath(Path()..addOval(Rect.fromCircle(center: Offset.zero, radius: r)));
+  final ln = _stroke(Colors.black87, math.max(1.0, r * 0.1));
+  c.drawLine(Offset(-r, 0), Offset(r, 0), ln);
+  c.drawLine(Offset(0, -r), Offset(0, r), ln);
+  c.drawArc(Rect.fromCircle(center: Offset(-r * 1.15, 0), radius: r), -0.9, 1.8, false, ln);
+  c.drawArc(Rect.fromCircle(center: Offset(r * 1.15, 0), radius: r), math.pi - 0.9, 1.8, false, ln);
+  c.restore();
+}
+
+void _trophy(Canvas c, Offset base, double h, double t) {
+  const gold = Color(0xFFFFC107), dark = Color(0xFFFF8F00);
+  c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(base.dx - h * 0.28, base.dy - h * 0.12, h * 0.56, h * 0.12), Radius.circular(h * 0.03)), _fill(const Color(0xFF5D4037)));
+  c.drawRect(Rect.fromLTWH(base.dx - h * 0.06, base.dy - h * 0.34, h * 0.12, h * 0.22), _fill(dark));
+  final cup = Path()
+    ..moveTo(base.dx - h * 0.3, base.dy - h * 0.95)
+    ..lineTo(base.dx + h * 0.3, base.dy - h * 0.95)
+    ..quadraticBezierTo(base.dx + h * 0.3, base.dy - h * 0.42, base.dx, base.dy - h * 0.36)
+    ..quadraticBezierTo(base.dx - h * 0.3, base.dy - h * 0.42, base.dx - h * 0.3, base.dy - h * 0.95)
+    ..close();
+  c.drawPath(cup, _fill(gold));
+  c.drawArc(Rect.fromCenter(center: Offset(base.dx - h * 0.3, base.dy - h * 0.72), width: h * 0.28, height: h * 0.3), math.pi / 2, math.pi, false, _stroke(gold, h * 0.05));
+  c.drawArc(Rect.fromCenter(center: Offset(base.dx + h * 0.3, base.dy - h * 0.72), width: h * 0.28, height: h * 0.3), -math.pi / 2, math.pi, false, _stroke(gold, h * 0.05));
+  c.drawLine(Offset(base.dx - h * 0.14, base.dy - h * 0.85), Offset(base.dx - h * 0.1, base.dy - h * 0.55), _stroke(Colors.white.withOpacity(0.5 + 0.4 * math.sin(t * 3)), h * 0.04));
+  _star(c, Offset(base.dx, base.dy - h * 0.66), h * 0.1, Colors.white.withOpacity(0.75), 0);
+}
+
+void _medal(Canvas c, Offset o, double r, double t) {
+  c.drawRect(Rect.fromLTWH(o.dx - r * 0.5, o.dy - r * 1.7, r * 0.4, r * 1.2), _fill(const Color(0xFF1565C0)));
+  c.drawRect(Rect.fromLTWH(o.dx + r * 0.1, o.dy - r * 1.7, r * 0.4, r * 1.2), _fill(const Color(0xFFE53935)));
+  c.drawCircle(o, r, _fill(const Color(0xFFFFC107)));
+  c.drawCircle(o, r * 0.72, _stroke(const Color(0xFFFF8F00), 2));
+  _star(c, o, r * 0.5, const Color(0xFFFF8F00), t * 0.5);
+}
+
+void _candle(Canvas c, Offset base, double h, double t, double ph) {
+  c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(base.dx - h * 0.14, base.dy - h * 0.7, h * 0.28, h * 0.7), const Radius.circular(3)), _fill(const Color(0xFFF5F0E1)));
+  c.drawLine(Offset(base.dx, base.dy - h * 0.7), Offset(base.dx, base.dy - h * 0.78), _stroke(Colors.black87, 1.4));
+  final fl = 1 + 0.12 * math.sin(t * 9 + ph);
+  c.drawCircle(Offset(base.dx, base.dy - h * 0.9), h * 0.42, _fill(const Color(0xFFFFB300).withOpacity(0.10 + 0.04 * math.sin(t * 9 + ph))));
+  c.drawOval(Rect.fromCenter(center: Offset(base.dx, base.dy - h * 0.9), width: h * 0.18 * fl, height: h * 0.3 * fl), _fill(const Color(0xFFFFB300)));
+  c.drawOval(Rect.fromCenter(center: Offset(base.dx, base.dy - h * 0.88), width: h * 0.09 * fl, height: h * 0.17 * fl), _fill(const Color(0xFFFFF59D)));
+}
+
+void _cloud(Canvas c, Offset o, double s, Color col) {
+  final p = _fill(col);
+  c.drawCircle(o.translate(-s * 0.3, s * 0.05), s * 0.26, p);
+  c.drawCircle(o.translate(0, -s * 0.12), s * 0.34, p);
+  c.drawCircle(o.translate(s * 0.32, s * 0.05), s * 0.24, p);
+  c.drawRRect(RRect.fromRectAndRadius(Rect.fromCenter(center: o.translate(0, s * 0.14), width: s * 1.0, height: s * 0.3), Radius.circular(s * 0.15)), p);
+}
+
+void _bolt(Canvas c, Offset o, double h, Color col) {
+  final p = Path()
+    ..moveTo(o.dx, o.dy)
+    ..lineTo(o.dx - h * 0.16, o.dy + h * 0.45)
+    ..lineTo(o.dx + h * 0.02, o.dy + h * 0.45)
+    ..lineTo(o.dx - h * 0.12, o.dy + h)
+    ..lineTo(o.dx + h * 0.2, o.dy + h * 0.38)
+    ..lineTo(o.dx + h * 0.02, o.dy + h * 0.38)
+    ..lineTo(o.dx + h * 0.14, o.dy)
+    ..close();
+  c.drawPath(p, _fill(col));
+}
+
+void _ribbon(Canvas c, Offset o, double s) {
+  final p = _fill(const Color(0xFF212121));
+  c.drawOval(Rect.fromCenter(center: o.translate(-s * 0.3, -s * 0.1), width: s * 0.6, height: s * 0.4), p);
+  c.drawOval(Rect.fromCenter(center: o.translate(s * 0.3, -s * 0.1), width: s * 0.6, height: s * 0.4), p);
+  c.drawPath(Path()..moveTo(o.dx - s * 0.05, o.dy)..lineTo(o.dx - s * 0.4, o.dy + s * 0.8)..lineTo(o.dx - s * 0.15, o.dy + s * 0.7)..lineTo(o.dx, o.dy + s * 0.2)..close(), p);
+  c.drawPath(Path()..moveTo(o.dx + s * 0.05, o.dy)..lineTo(o.dx + s * 0.4, o.dy + s * 0.8)..lineTo(o.dx + s * 0.15, o.dy + s * 0.7)..lineTo(o.dx, o.dy + s * 0.2)..close(), p);
+  c.drawCircle(o, s * 0.13, _fill(const Color(0xFF616161)));
+}
+
 // ------------------------------------------------------------------ passages spéciaux
 void _santa(Canvas c, double t, double sc) {
   c.save();
@@ -535,8 +645,9 @@ void _flyby(Canvas c, Size s, double t, String id, double local) {
 }
 
 // ------------------------------------------------------------------ feux d'artifice
-void _fireworks(Canvas c, Size s, double t, List<Color> cols) {
-  for (var i = 0; i < 5; i++) {
+void _fireworks(Canvas c, Size s, double t, List<Color> cols, int ql) {
+  final count = const [5, 3, 2][ql];
+  for (var i = 0; i < count; i++) {
     final period = 3.4 + i * 0.37;
     final cycle = ((t + i * 1.31) / period).floor();
     final ph = ((t + i * 1.31) % period) / period;
@@ -586,6 +697,28 @@ const _specs = <String, List<_PS>>{
   'drapeau': [_PS('confetti', 36, [Color(0xFF00209F), Color(0xFFD21034), Colors.white], 40)],
   'printemps': [_PS('petal', 26, [Color(0xFFF8BBD0), Colors.white, Color(0xFFFFF59D)], 26), _PS('butterfly', 5, [Color(0xFFFFB74D), Color(0xFF81D4FA), Color(0xFFCE93D8)], 0)],
   'ete': [_PS('bubble', 18, [Color(0xFF80DEEA)], -22), _PS('sparkle', 16, [Color(0xFFFFF59D)], 0)],
+  'tempete': [_PS('rain', 64, [Color(0xFF90CAF9)], 520), _PS('wind', 9, [Colors.white], 170)],
+  'catastrophe': [_PS('petal', 12, [Colors.white], 14), _PS('sparkle', 10, [Color(0xFFCFD8DC)], 0)],
+  'sport': [_PS('confetti', 26, [Color(0xFF2E7D32), Color(0xFFFF6D00), Colors.white, Color(0xFFFFEB3B)], 40), _PS('ballfall', 5, [Colors.white], 46)],
+  'champion': [_PS('confetti', 40, [Color(0xFFFFC107), Colors.white, Color(0xFFFFE082)], 46), _PS('sparkle', 18, [Color(0xFFFFE082)], 0)],
+  'mondial': [_PS('confetti', 40, [Color(0xFF1565C0), Color(0xFFE53935), Color(0xFFFFEB3B), Color(0xFF2E7D32), Colors.white], 44), _PS('ballfall', 5, [Colors.white], 48)],
+  'championnat': [_PS('confetti', 32, [Color(0xFFE53935), Color(0xFF1565C0), Colors.white, Color(0xFFFFC107)], 42), _PS('sparkle', 14, [Colors.white], 0)],
+};
+
+const _spots = {'champion', 'mondial', 'championnat'};
+const _fireworkCols = <String, List<Color>>{
+  'reveillon': [Color(0xFFFFD54F), Color(0xFFFF80AB), Color(0xFF80D8FF), Color(0xFFB9F6CA)],
+  'nouvel_an': [Color(0xFFFFD54F), Color(0xFFFF80AB), Color(0xFF80D8FF), Color(0xFFB9F6CA)],
+  'drapeau': [Color(0xFF448AFF), Color(0xFFFF5252), Colors.white],
+  'champion': [Color(0xFFFFD54F), Colors.white, Color(0xFFFFAB40)],
+  'mondial': [Color(0xFF448AFF), Color(0xFFFF5252), Color(0xFFFFEB3B), Color(0xFF69F0AE)],
+  'championnat': [Color(0xFFFF5252), Color(0xFF448AFF), Colors.white, Color(0xFFFFD54F)],
+};
+const _buntCols = <String, List<Color>>{
+  'drapeau': [Color(0xFF00209F), Color(0xFFD21034)],
+  'championnat': [Color(0xFFE53935), Color(0xFF1565C0), Colors.white],
+  'sport': [Color(0xFF2E7D32), Color(0xFFFF6D00), Colors.white],
+  'mondial': [Color(0xFF2E7D32), Color(0xFFFFEB3B), Color(0xFF1565C0), Color(0xFFE53935)],
 };
 
 const _bulbColors = <String, List<Color>>{
@@ -602,11 +735,18 @@ const _bulbColors = <String, List<Color>>{
   'drapeau': [Color(0xFF2962FF), Color(0xFFFF1744)],
   'printemps': [Color(0xFFF48FB1), Color(0xFFFFEE58), Color(0xFF69F0AE)],
   'ete': [Color(0xFFFFEA00), Color(0xFF18FFFF), Color(0xFFFF9100)],
+  'tempete': [Color(0xFF90A4AE), Color(0xFFFFC107), Color(0xFF78909C)],
+  'catastrophe': [Color(0xFFB0BEC5), Colors.white, Color(0xFFCFD8DC)],
+  'sport': [Color(0xFF69F0AE), Color(0xFFFF9100), Colors.white],
+  'champion': [Color(0xFFFFD740), Colors.white, Color(0xFFFFAB40)],
+  'mondial': [Color(0xFF69F0AE), Color(0xFFFFEA00), Color(0xFF40C4FF), Color(0xFFFF5252)],
+  'championnat': [Color(0xFFFF5252), Color(0xFF448AFF), Colors.white],
 };
 
 const _topDeco = <String, String>{
   'noel': 'garland', 'hiver': 'icicles', 'drapeau': 'bunting', 'saint_valentin': 'hearts',
   'automne': 'leaves', 'thanksgiving': 'leaves', 'halloween': 'web',
+  'tempete': 'storm', 'catastrophe': 'ribbon', 'championnat': 'bunting', 'sport': 'bunting', 'mondial': 'bunting',
 };
 
 class _Pt {
@@ -628,25 +768,30 @@ class _Sched {
 class _FxPainter extends CustomPainter {
   final String id;
   final ValueListenable<double> clock;
+  final ValueListenable<int> quality;
   final List<List<_Pt>> groups;
   final List<_PS> specs;
   final _Sched sched;
-  _FxPainter(this.id, this.clock, this.groups, this.specs, this.sched) : super(repaint: clock);
+  final double navReserve;   // hauteur de la barre de navigation visible (0 = aucune)
+  _FxPainter(this.id, this.clock, this.quality, this.groups, this.specs, this.sched, this.navReserve) : super(repaint: clock);
 
   @override
-  bool shouldRepaint(covariant _FxPainter old) => old.id != id;
+  bool shouldRepaint(covariant _FxPainter old) => old.id != id || old.navReserve != navReserve;
 
   @override
   void paint(Canvas c, Size s) {
     if (s.width < 60 || s.height < 60) return;
     final t = clock.value;
-    _bulbs(c, s, t);
+    final ql = quality.value;
+    _bulbs(c, s, t, ql);
     _top(c, s, t);
-    if (_snowy.contains(id)) { _snowGround(c, s); }
-    for (var g = 0; g < specs.length; g++) { _particles(c, s, t, specs[g], groups[g]); }
-    _scene(c, s, t);
-    if (id == 'reveillon' || id == 'nouvel_an') { _fireworks(c, s, t, const [Color(0xFFFFD54F), Color(0xFFFF80AB), Color(0xFF80D8FF), Color(0xFFB9F6CA)]); }
-    if (id == 'drapeau') { _fireworks(c, s, t, const [Color(0xFF448AFF), Color(0xFFFF5252), Colors.white]); }
+    if (_snowy.contains(id) && navReserve > 0) { _snowGround(c, s); }
+    if (_spots.contains(id)) { _spotlights(c, s, t); }
+    for (var g = 0; g < specs.length; g++) { _particles(c, s, t, specs[g], groups[g], ql); }
+    if (navReserve > 0) { _scene(c, s, t); }
+    final fw = _fireworkCols[id];
+    if (fw != null) { _fireworks(c, s, t, fw, ql); }
+    if (id == 'tempete') { _storm(c, s, t); }
     final dur = _flyDur[id];
     if (dur != null) {
       double? local;
@@ -661,31 +806,39 @@ class _FxPainter extends CustomPainter {
     }
   }
 
-  void _bulbs(Canvas c, Size s, double t) {
+  // Lumières sur les bords haut, gauche et droit. Rien en bas: la barre de navigation reste entièrement libre.
+  void _bulbs(Canvas c, Size s, double t, int ql) {
     final cols = _bulbColors[id] ?? const [Colors.white];
+    final gap = const [34.0, 48.0, 72.0][ql];
+    final glow = ql == 0;
     var k = 0;
     void bulb(Offset o) {
-      final tw = id == 'black_friday' ? (math.sin(t * 9 + k) > 0 ? 1.0 : 0.25) : 0.5 + 0.5 * math.sin(t * 3.2 + k * 1.7);
-      _bulb(c, o, cols[k % cols.length], tw);
+      final tw = id == 'black_friday'
+          ? (math.sin(t * 9 + k) > 0 ? 1.0 : 0.25)
+          : (id == 'catastrophe' ? 0.55 + 0.25 * math.sin(t * 1.2 + k) : 0.5 + 0.5 * math.sin(t * 3.2 + k * 1.7));
+      _bulb(c, o, cols[k % cols.length], tw, glow);
       k++;
     }
-    final n = math.max(4, (s.width / 28).floor());
+    final n = math.max(4, (s.width / gap).floor());
     final step = s.width / n;
     final wire = Path()..moveTo(0, 0);
     for (var i = 0; i < n; i++) { wire.quadraticBezierTo(step * i + step / 2, 14, step * (i + 1), 0); }
-    if (id == 'noel') { c.drawPath(wire, _stroke(const Color(0xFF1B5E20).withOpacity(0.95), 7)); c.drawPath(wire, _stroke(const Color(0xFF43A047).withOpacity(0.7), 3)); }
+    if (id == 'noel') {
+      c.drawPath(wire, _stroke(const Color(0xFF1B5E20).withOpacity(0.95), 7));
+      c.drawPath(wire, _stroke(const Color(0xFF43A047).withOpacity(0.7), 3));
+    }
     c.drawPath(wire, _stroke(const Color(0xFF263238).withOpacity(0.85), 1.3));
     for (var i = 0; i < n; i++) { bulb(Offset(step * i + step / 2, 8)); }
-    final m = math.max(6, (s.height / 28).floor());
-    final stepV = s.height / m;
+    final bottom = s.height - (navReserve > 0 ? navReserve + 6 : 16);
+    final m = math.max(4, (bottom / gap).floor());
+    final stepV = bottom / m;
     for (var i = 1; i < m; i++) { bulb(Offset(3, stepV * i)); bulb(Offset(s.width - 3, stepV * i)); }
-    for (var i = 0; i < n; i++) { bulb(Offset(step * i + step / 2, s.height - 3)); }
   }
 
   void _top(Canvas c, Size s, double t) {
     final kind = _topDeco[id];
     if (kind == null) return;
-    final n = math.max(4, (s.width / 28).floor());
+    final n = math.max(4, (s.width / 34).floor());
     final step = s.width / n;
     switch (kind) {
       case 'garland':
@@ -698,9 +851,10 @@ class _FxPainter extends CustomPainter {
         }
         break;
       case 'bunting':
+        final bc = _buntCols[id] ?? const [Color(0xFF00209F), Color(0xFFD21034)];
         for (var i = 0; i < n; i++) {
           final x = step * i + step / 2;
-          c.drawPath(Path()..moveTo(x - 9, 10)..lineTo(x + 9, 10)..lineTo(x, 30 + math.sin(t * 2 + i) * 2)..close(), _fill(i.isEven ? const Color(0xFF00209F) : const Color(0xFFD21034)));
+          c.drawPath(Path()..moveTo(x - 9, 10)..lineTo(x + 9, 10)..lineTo(x, 30 + math.sin(t * 2 + i) * 2)..close(), _fill(bc[i % bc.length]));
         }
         break;
       case 'hearts':
@@ -720,21 +874,61 @@ class _FxPainter extends CustomPainter {
         _spider(c, Offset(s.width * 0.22, 6), 40 + math.sin(t * 0.9) * 22, 14);
         _spider(c, Offset(s.width * 0.78, 6), 30 + math.sin(t * 1.1 + 2) * 18, 12);
         break;
+      case 'storm':
+        _cloud(c, const Offset(40, 30), 56, const Color(0xFF37474F).withOpacity(0.8));
+        _cloud(c, Offset(s.width - 40, 26), 50, const Color(0xFF455A64).withOpacity(0.8));
+        if (math.sin(t * 6.0) > 0.86) { _bolt(c, const Offset(40, 44), 24, const Color(0xFFFFEE58)); }
+        if (math.sin(t * 5.0 + 2) > 0.88) { _bolt(c, Offset(s.width - 40, 40), 22, const Color(0xFFFFEE58)); }
+        break;
+      case 'ribbon':
+        _ribbon(c, const Offset(24, 20), 24);
+        _ribbon(c, Offset(s.width - 24, 20), 24);
+        break;
     }
   }
 
+  // Neige posée sur le haut de la barre de navigation.
   void _snowGround(Canvas c, Size s) {
-    final p = Path()..moveTo(0, s.height);
-    final n = math.max(4, (s.width / 40).floor());
+    final y = s.height - navReserve;
+    final p = Path()..moveTo(0, y + 6);
+    final n = math.max(4, (s.width / 44).floor());
     final st = s.width / n;
-    for (var i = 0; i <= n; i++) { p.quadraticBezierTo(st * i - st / 2, s.height - 13 - (i % 2) * 5, st * i, s.height - 6); }
-    p.lineTo(s.width, s.height);
+    for (var i = 0; i <= n; i++) { p.quadraticBezierTo(st * i - st / 2, y - 6 - (i % 2) * 4, st * i, y + 1); }
+    p.lineTo(s.width, y + 8);
+    p.lineTo(0, y + 8);
     p.close();
     c.drawPath(p, _fill(Colors.white.withOpacity(0.92)));
   }
 
-  void _particles(Canvas c, Size s, double t, _PS sp, List<_Pt> pts) {
-    for (final q in pts) {
+  void _spotlights(Canvas c, Size s, double t) {
+    for (var sg = 0; sg < 2; sg++) {
+      final x0 = sg == 0 ? 0.0 : s.width;
+      final ang = (sg == 0 ? 0.45 : -0.45) + math.sin(t * 0.6 + sg * 1.7) * 0.28;
+      final len = s.height * 0.85;
+      final ex = x0 + math.sin(ang) * len, ey = math.cos(ang) * len;
+      final px = math.cos(ang) * len * 0.16, py = -math.sin(ang) * len * 0.16;
+      final p = Path()..moveTo(x0, 0)..lineTo(ex + px, ey + py)..lineTo(ex - px, ey - py)..close();
+      c.drawPath(p, _fill(Colors.white.withOpacity(0.07)));
+    }
+  }
+
+  // Éclairs: lumière très brève et discrète, une fois toutes les 7 secondes.
+  void _storm(Canvas c, Size s, double t) {
+    final ph = t % 7.0;
+    var a = 0.0;
+    if (ph < 0.12) { a = 0.14 * (1 - ph / 0.12); } else if (ph > 0.3 && ph < 0.36) { a = 0.09 * (1 - (ph - 0.3) / 0.06); }
+    if (a > 0) {
+      c.drawRect(Offset.zero & s, _fill(Colors.white.withOpacity(a)));
+      final cyc = (t / 7.0).floor();
+      final bx = s.width * (0.2 + 0.6 * ((cyc * 37) % 100) / 100.0);
+      _bolt(c, Offset(bx, 24), 100, Colors.white.withOpacity((a * 5).clamp(0.0, 0.8)));
+    }
+  }
+
+  void _particles(Canvas c, Size s, double t, _PS sp, List<_Pt> pts, int ql) {
+    final cnt = (pts.length * const [1.0, 0.6, 0.3][ql]).ceil();
+    for (var pi = 0; pi < cnt; pi++) {
+      final q = pts[pi];
       final col = sp.colors[q.ci % sp.colors.length];
       switch (sp.kind) {
         case 'snow': {
@@ -820,88 +1014,127 @@ class _FxPainter extends CustomPainter {
           c.drawLine(Offset(x, y - 7), Offset(x, y + 9), _stroke(const Color(0xFF4E342E), 1.8));
           break;
         }
+        case 'rain': {
+          final y = (q.y0 * s.height + t * sp.speed * q.spd) % (s.height + 30) - 15;
+          final x = (q.x0 * s.width - y * 0.25) % s.width;
+          c.drawLine(Offset(x, y), Offset(x - 3, y + 10 + q.size * 8), _stroke(col.withOpacity(0.5), 1.2));
+          break;
+        }
+        case 'wind': {
+          final x = (q.x0 * s.width + t * sp.speed * q.spd) % (s.width + 160) - 80;
+          final y = q.y0 * s.height;
+          c.drawLine(Offset(x, y), Offset(x + 40 + q.size * 30, y + 3), _stroke(col.withOpacity(0.22), 1.4));
+          break;
+        }
+        case 'ballfall': {
+          final y = (q.y0 * s.height + t * sp.speed * q.spd) % (s.height + 40) - 20;
+          final x = q.x0 * s.width + math.sin(t * 0.7 + q.ph) * q.sway;
+          final r = 8 + q.size * 6;
+          if (q.ci.isEven) { _ball(c, Offset(x, y), r, t * 2 + q.ph); } else { _basket(c, Offset(x, y), r, t * 2 + q.ph); }
+          break;
+        }
       }
     }
   }
 
+  // Scènes posées sur la barre de navigation (uniquement quand elle est visible), jamais devant ses boutons.
   void _scene(Canvas c, Size s, double t) {
-    final w = s.width, h = s.height;
-    final b = h - 5;
+    final w = s.width;
+    final b = s.height - navReserve + 2;
+    final bounce = math.sin(t * 4).abs() * 24;
     switch (id) {
       case 'noel':
-        _tree(c, Offset(34, b), 66, t);
-        _snowman(c, Offset(82, b), 48);
-        _house(c, Offset(w - 78, b), 42);
-        _gift(c, Offset(w - 34, b), 26, const Color(0xFF1E88E5), const Color(0xFFFFEE58));
-        _gift(c, Offset(w - 22, b - 26), 18, const Color(0xFFE53935), Colors.white);
-        _star(c, const Offset(20, 40), 9, const Color(0xFFFFD54F).withOpacity(0.6 + 0.4 * math.sin(t * 4)), t);
-        _star(c, Offset(w - 20, 44), 9, const Color(0xFFFFD54F).withOpacity(0.6 + 0.4 * math.sin(t * 4 + 1)), -t);
+        _tree(c, Offset(34, b), 62, t);
+        _snowman(c, Offset(80, b), 44);
+        _house(c, Offset(w - 74, b), 38);
+        _gift(c, Offset(w - 32, b), 24, const Color(0xFF1E88E5), const Color(0xFFFFEE58));
+        _gift(c, Offset(w - 20, b - 24), 16, const Color(0xFFE53935), Colors.white);
         break;
       case 'hiver':
-        _tree(c, Offset(34, b), 62, t);
-        _snowman(c, Offset(w - 40, b), 56);
+        _tree(c, Offset(34, b), 58, t);
+        _snowman(c, Offset(w - 38, b), 50);
         break;
       case 'halloween':
-        _pumpkin(c, Offset(30, b), 42, t);
-        _cauldron(c, Offset(86, b), 46, t);
-        _potion(c, Offset(w - 90, b), 30, const Color(0xFFAA00FF));
-        _potion(c, Offset(w - 64, b), 24, const Color(0xFF76FF03));
-        _pumpkin(c, Offset(w - 30, b), 38, t + 1);
+        _pumpkin(c, Offset(30, b), 38, t);
+        _cauldron(c, Offset(82, b), 42, t);
+        _potion(c, Offset(w - 84, b), 28, const Color(0xFFAA00FF));
+        _potion(c, Offset(w - 60, b), 22, const Color(0xFF76FF03));
+        _pumpkin(c, Offset(w - 28, b), 34, t + 1);
         break;
       case 'saint_valentin':
-        _balloonHeart(c, Offset(24, b), 20, const Color(0xFFFF4081), t, 0);
-        _balloonHeart(c, Offset(54, b), 16, const Color(0xFFE91E63), t, 1.5);
-        _balloonHeart(c, Offset(w - 24, b), 20, const Color(0xFFFF1744), t, 3);
-        _balloonHeart(c, Offset(w - 54, b), 16, const Color(0xFFFF80AB), t, 4.5);
-        _gift(c, Offset(w - 90, b), 24, const Color(0xFFE91E63), Colors.white);
+        _balloonHeart(c, Offset(24, b), 18, const Color(0xFFFF4081), t, 0);
+        _balloonHeart(c, Offset(52, b), 14, const Color(0xFFE91E63), t, 1.5);
+        _balloonHeart(c, Offset(w - 24, b), 18, const Color(0xFFFF1744), t, 3);
+        _balloonHeart(c, Offset(w - 52, b), 14, const Color(0xFFFF80AB), t, 4.5);
         break;
       case 'paques':
-        _bunny(c, Offset(36, b), 56, t);
-        _egg(c, Offset(78, b - 12), 22, const Color(0xFFF48FB1), Colors.white);
-        _egg(c, Offset(98, b - 10), 18, const Color(0xFF81D4FA), Colors.white);
-        _tulip(c, Offset(w - 78, b), 40, const Color(0xFFE91E63), t, 0);
-        _tulip(c, Offset(w - 54, b), 52, const Color(0xFFFFC107), t, 1);
-        _tulip(c, Offset(w - 30, b), 44, const Color(0xFFAB47BC), t, 2);
+        _bunny(c, Offset(34, b), 50, t);
+        _egg(c, Offset(74, b - 11), 20, const Color(0xFFF48FB1), Colors.white);
+        _egg(c, Offset(92, b - 9), 16, const Color(0xFF81D4FA), Colors.white);
+        _tulip(c, Offset(w - 70, b), 36, const Color(0xFFE91E63), t, 0);
+        _tulip(c, Offset(w - 48, b), 46, const Color(0xFFFFC107), t, 1);
+        _tulip(c, Offset(w - 26, b), 40, const Color(0xFFAB47BC), t, 2);
         break;
       case 'printemps':
-        for (var i = 0; i < 3; i++) { _tulip(c, Offset(20 + i * 22, b), 36 + i * 6, [const Color(0xFFE91E63), const Color(0xFFFFC107), const Color(0xFFFF7043)][i], t, i.toDouble()); }
-        for (var i = 0; i < 3; i++) { _daisy(c, Offset(w - 22 - i * 22, b), 34 + i * 6, t, i + 3.0); }
+        for (var i = 0; i < 3; i++) { _tulip(c, Offset(20 + i * 22, b), 32 + i * 6, [const Color(0xFFE91E63), const Color(0xFFFFC107), const Color(0xFFFF7043)][i], t, i.toDouble()); }
+        for (var i = 0; i < 3; i++) { _daisy(c, Offset(w - 22 - i * 22, b), 30 + i * 6, t, i + 3.0); }
         break;
       case 'ete':
         _sun(c, Offset(w - 42, 70), 20, t);
-        _palm(c, Offset(34, b), 66, t);
-        final wave = Path()..moveTo(0, h);
-        for (var x = 0.0; x <= w; x += 8) { wave.lineTo(x, h - 9 + math.sin(x / 22 + t * 2) * 4); }
-        wave.lineTo(w, h);
-        wave.close();
-        c.drawPath(wave, _fill(const Color(0xFF29B6F6).withOpacity(0.55)));
+        _palm(c, Offset(34, b), 60, t);
         break;
       case 'automne':
-        _pumpkin(c, Offset(30, b), 38, t);
-        _leaf(c, Offset(70, b - 6), 11, const Color(0xFFD84315), 0.6);
-        _leaf(c, Offset(w - 56, b - 6), 11, const Color(0xFFFFA000), -0.5);
-        _pumpkin(c, Offset(w - 30, b), 34, t + 2);
+        _pumpkin(c, Offset(30, b), 34, t);
+        _leaf(c, Offset(66, b - 6), 10, const Color(0xFFD84315), 0.6);
+        _leaf(c, Offset(w - 54, b - 6), 10, const Color(0xFFFFA000), -0.5);
+        _pumpkin(c, Offset(w - 28, b), 30, t + 2);
         break;
       case 'thanksgiving':
-        _pumpkin(c, Offset(30, b), 40, t);
-        _pumpkin(c, Offset(68, b), 28, t + 1);
-        _leaf(c, Offset(w - 36, b - 8), 13, const Color(0xFFEF6C00), 0.4);
-        _leaf(c, Offset(w - 62, b - 6), 11, const Color(0xFFBF360C), -0.6);
+        _pumpkin(c, Offset(30, b), 36, t);
+        _pumpkin(c, Offset(64, b), 26, t + 1);
+        _leaf(c, Offset(w - 34, b - 8), 12, const Color(0xFFEF6C00), 0.4);
+        _leaf(c, Offset(w - 58, b - 6), 10, const Color(0xFFBF360C), -0.6);
         break;
       case 'reveillon':
       case 'nouvel_an':
-        _balloon(c, Offset(24, b), 20, const Color(0xFFFFD54F), t, 0);
-        _balloon(c, Offset(52, b), 16, const Color(0xFFE040FB), t, 2);
-        _balloon(c, Offset(w - 24, b), 20, const Color(0xFF40C4FF), t, 1);
-        _balloon(c, Offset(w - 52, b), 16, const Color(0xFFFF80AB), t, 3);
+        _balloon(c, Offset(24, b), 18, const Color(0xFFFFD54F), t, 0);
+        _balloon(c, Offset(50, b), 14, const Color(0xFFE040FB), t, 2);
+        _balloon(c, Offset(w - 24, b), 18, const Color(0xFF40C4FF), t, 1);
+        _balloon(c, Offset(w - 50, b), 14, const Color(0xFFFF80AB), t, 3);
         break;
       case 'drapeau':
-        _flag(c, Offset(24, b), 56, t);
-        _flag(c, Offset(w - 62, b), 56, t + 1);
+        _flag(c, Offset(24, b), 50, t);
+        _flag(c, Offset(w - 58, b), 50, t + 1);
         break;
       case 'black_friday':
-        _tag(c, Offset(48, b - 22), 70, const Color(0xFFE53935), '-70%', -0.2 + math.sin(t * 2) * 0.05);
-        _tag(c, Offset(w - 48, b - 22), 70, const Color(0xFFFFC107), 'SOLDES', 0.2 + math.sin(t * 2 + 1) * 0.05);
+        _tag(c, Offset(46, b - 20), 62, const Color(0xFFE53935), '-70%', -0.2 + math.sin(t * 2) * 0.05);
+        _tag(c, Offset(w - 46, b - 20), 62, const Color(0xFFFFC107), 'SOLDES', 0.2 + math.sin(t * 2 + 1) * 0.05);
+        break;
+      case 'sport':
+        _ball(c, Offset(26, b - 14 - bounce), 13, t * 3);
+        _basket(c, Offset(54, b - 14 - math.sin(t * 4 + 1.5).abs() * 24), 13, t * 3);
+        _trophy(c, Offset(w - 32, b), 42, t);
+        break;
+      case 'champion':
+        _trophy(c, Offset(38, b), 62, t);
+        _medal(c, Offset(w - 34, b - 18), 16, t);
+        break;
+      case 'mondial':
+        _ball(c, Offset(28, b - 16 - bounce), 15, t * 3);
+        _ball(c, Offset(60, b - 12 - math.sin(t * 4 + 1).abs() * 18), 11, -t * 3);
+        _trophy(c, Offset(w - 34, b), 56, t);
+        break;
+      case 'championnat':
+        _trophy(c, Offset(36, b), 56, t);
+        _ball(c, Offset(w - 30, b - 14 - bounce), 14, t * 3);
+        break;
+      case 'catastrophe':
+        _candle(c, Offset(20, b), 38, t, 0);
+        _candle(c, Offset(40, b), 28, t, 1.3);
+        _candle(c, Offset(60, b), 34, t, 2.1);
+        _candle(c, Offset(w - 60, b), 34, t, 3.4);
+        _candle(c, Offset(w - 40, b), 28, t, 4.2);
+        _candle(c, Offset(w - 20, b), 38, t, 5.0);
         break;
     }
   }
@@ -917,26 +1150,79 @@ class SeasonalOverlay extends ConsumerStatefulWidget {
 
 class _SeasonalOverlayState extends ConsumerState<SeasonalOverlay> {
   final AmbientAudio _audio = createAmbientAudio();
+  final math.Random _rnd = math.Random();
+  String? _curId;
+  Timer? _saveTimer;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _syncMusic(); });
+    _saveTimer = Timer.periodic(const Duration(seconds: 3), (_) => _savePos());
   }
 
   @override
   void dispose() {
-    _audio.stop();
+    _saveTimer?.cancel();
+    _savePos();
+    _audio.dispose();
     super.dispose();
   }
 
-  /// Joue (en boucle) la première musique active de l'ambiance en cours, sauf si le client l'a coupée.
+  /// Mémorise la piste et la position (sur cet appareil) pour reprendre exactement là où l'écoute s'est arrêtée.
+  void _savePos() {
+    final id = _curId;
+    if (id == null || _audio.url == null) return;
+    try {
+      final pr = ref.read(prefsProvider);
+      pr.setString('music_last_id', id);
+      pr.setDouble('music_last_pos', _audio.position);
+    } catch (_) {}
+  }
+
+  List<Map<String, dynamic>> _tracks() => ref.read(activeMusicProvider).valueOrNull ?? const <Map<String, dynamic>>[];
+
   void _syncMusic() {
     final on = ref.read(musicEnabledProvider);
-    final tracks = ref.read(activeMusicProvider).valueOrNull ?? const <Map<String, dynamic>>[];
-    if (!on || tracks.isEmpty) { _audio.stop(); return; }
-    final t = tracks.first;
-    _audio.play(musicUrl(s(t['storage_path'])), n(t['volume']).toDouble());
+    final tracks = _tracks();
+    if (!on || tracks.isEmpty) { _audio.stop(); _curId = null; return; }
+    final cur = tracks.where((t) => s(t['id']) == _curId).toList();
+    if (cur.isNotEmpty && _audio.url != null) {
+      // la piste en cours est toujours active: aucune coupure, on ajuste seulement le volume
+      _audio.setVolume(n(cur.first['volume']).toDouble());
+      _audio.retry();
+      return;
+    }
+    final pr = ref.read(prefsProvider);
+    final lastId = pr.getString('music_last_id');
+    final lastPos = pr.getDouble('music_last_pos') ?? 0.0;
+    final resume = tracks.where((t) => s(t['id']) == lastId).toList();
+    if (resume.isNotEmpty) { _start(resume.first, startAt: lastPos); return; }
+    final i = ref.read(musicModeProvider) == 'random' ? _rnd.nextInt(tracks.length) : 0;
+    _start(tracks[i]);
+  }
+
+  void _start(Map<String, dynamic> t, {double startAt = 0, bool restart = false}) {
+    _curId = s(t['id']);
+    _audio.play(musicUrl(s(t['storage_path'])), n(t['volume']).toDouble(), startAt: startAt, restart: restart, onEnded: _next);
+  }
+
+  /// Piste suivante: dans l'ordre ou au hasard selon le choix de l'administrateur.
+  void _next() {
+    final tracks = _tracks();
+    if (tracks.isEmpty || !ref.read(musicEnabledProvider)) { _audio.stop(); _curId = null; return; }
+    final idx = tracks.indexWhere((t) => s(t['id']) == _curId);
+    var ni = 0;
+    if (tracks.length > 1) {
+      if (ref.read(musicModeProvider) == 'random') {
+        ni = _rnd.nextInt(tracks.length);
+        if (ni == idx) { ni = (ni + 1) % tracks.length; }
+      } else {
+        ni = (idx + 1) % tracks.length;
+      }
+    }
+    try { ref.read(prefsProvider).setDouble('music_last_pos', 0.0); } catch (_) {}
+    _start(tracks[ni], restart: tracks.length == 1);
   }
 
   @override
@@ -967,17 +1253,30 @@ class _FxLayer extends ConsumerStatefulWidget {
 class _FxLayerState extends ConsumerState<_FxLayer> with SingleTickerProviderStateMixin {
   late final Ticker _ticker;
   final ValueNotifier<double> _clock = ValueNotifier<double>(0);
+  final ValueNotifier<int> _quality = ValueNotifier<int>(0);
   final _Sched _sched = _Sched();
   late final List<_PS> _specList = _specs[widget.id] ?? const <_PS>[];
   late final List<List<_Pt>> _groups = [for (var i = 0; i < _specList.length; i++) _makePoints(_specList[i].n, 100 + i * 17)];
-  double _last = 0;
+  double _last = 0, _prevTick = 0, _ema = 0.016, _slowFor = 0;
 
   @override
   void initState() {
     super.initState();
     _ticker = createTicker((d) {
       final sec = d.inMicroseconds / 1000000.0;
-      if (sec - _last >= 0.033) { _last = sec; _clock.value = sec; }   // ~30 images/s: fluide et économe
+      final dt = sec - _prevTick;
+      _prevTick = sec;
+      // Qualité adaptative: si l'appareil est lent (moins de ~22 images/s pendant 2 s), on allège automatiquement les effets.
+      if (dt > 0 && dt < 1.0) {
+        _ema = _ema * 0.92 + dt * 0.08;
+        if (_ema > 0.045 && _quality.value < 2) {
+          _slowFor += dt;
+          if (_slowFor > 2.0) { _quality.value = _quality.value + 1; _slowFor = 0; _ema = 0.03; }
+        } else {
+          _slowFor = 0;
+        }
+      }
+      if (sec - _last >= (_quality.value == 0 ? 0.033 : 0.05)) { _last = sec; _clock.value = sec; }
     })..start();
   }
 
@@ -985,13 +1284,15 @@ class _FxLayerState extends ConsumerState<_FxLayer> with SingleTickerProviderSta
   void dispose() {
     _ticker.dispose();
     _clock.dispose();
+    _quality.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     ref.listen<int>(fxPreviewProvider, (prev, next) { _sched.previewAt = _clock.value; });
-    return CustomPaint(size: Size.infinite, painter: _FxPainter(widget.id, _clock, _groups, _specList, _sched));
+    final reserve = ref.watch(navReserveProvider);
+    return CustomPaint(size: Size.infinite, willChange: true, painter: _FxPainter(widget.id, _clock, _quality, _groups, _specList, _sched, reserve));
   }
 }
 
@@ -1036,6 +1337,21 @@ class _OrnamentPainter extends CustomPainter {
         break;
       case 'black_friday':
         _tag(c, o, r * 2.0, const Color(0xFFE53935), '%', -0.3);
+        break;
+      case 'sport':
+      case 'mondial':
+        _ball(c, o, r * 0.9, 0);
+        break;
+      case 'champion':
+      case 'championnat':
+        _trophy(c, Offset(o.dx, o.dy + r * 0.95), r * 1.9, 0);
+        break;
+      case 'tempete':
+        _cloud(c, o.translate(0, -r * 0.15), r * 1.5, const Color(0xFF607D8B));
+        _bolt(c, o.translate(0, r * 0.05), r * 0.95, const Color(0xFFFFEE58));
+        break;
+      case 'catastrophe':
+        _candle(c, Offset(o.dx, o.dy + r), r * 1.9, 0, 0);
         break;
       case 'drapeau':
         c.drawRect(Rect.fromCenter(center: o.translate(0, -r * 0.22), width: r * 1.7, height: r * 0.7), _fill(const Color(0xFF00209F)));

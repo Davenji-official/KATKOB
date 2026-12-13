@@ -22,6 +22,12 @@ const seasonalEvents = <SeasonalEvent>[
   SeasonalEvent('printemps', 'Printemps', '🌸', 'Bon printemps !', Color(0xFF43A047), Color(0xFFFFFFFF), Color(0xFFF06292)),
   SeasonalEvent('ete', 'Été', '☀️', 'Bel été avec KATKOB !', Color(0xFFFFB300), Color(0xFF1B1405), Color(0xFF00ACC1)),
   SeasonalEvent('automne', 'Automne', '🍂', 'Bel automne !', Color(0xFFEF6C00), Color(0xFFFFFFFF), Color(0xFF8D6E63)),
+  SeasonalEvent('tempete', 'Tempête / alerte météo', '', 'Alerte météo : restez prudents et à l\'abri.', Color(0xFF546E7A), Color(0xFFFFFFFF), Color(0xFFFFC107)),
+  SeasonalEvent('catastrophe', 'Catastrophe / solidarité', '', 'Solidarité et recueillement. Nos pensées accompagnent les victimes.', Color(0xFF455A64), Color(0xFFFFFFFF), Color(0xFFB0BEC5)),
+  SeasonalEvent('sport', 'Sport', '', 'C\'est le moment du sport : allez, allez !', Color(0xFF2E7D32), Color(0xFFFFFFFF), Color(0xFFFF6D00)),
+  SeasonalEvent('champion', 'Champion', '', 'Champions ! Félicitations pour cette victoire !', Color(0xFFFFB300), Color(0xFF1B1405), Color(0xFF1565C0)),
+  SeasonalEvent('mondial', 'Coupe du monde', '', 'Le Mondial est là ! Soutenez votre équipe !', Color(0xFF2E7D32), Color(0xFFFFFFFF), Color(0xFFFFC107)),
+  SeasonalEvent('championnat', 'Championnat', '', 'Championnat en cours : que le meilleur gagne !', Color(0xFF1565C0), Color(0xFFFFFFFF), Color(0xFFE53935)),
   SeasonalEvent('hiver', 'Hiver', '❄️', 'Bon hiver !', Color(0xFF29B6F6), Color(0xFF06293D), Color(0xFF5C6BC0)),
 ];
 

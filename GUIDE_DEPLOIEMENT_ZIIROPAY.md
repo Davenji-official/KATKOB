@@ -200,3 +200,41 @@ Lancez les requêtes de diagnostic en commentaire à la fin du fichier 021 (doss
 - `card-action` : nouvelles actions administrateur `diagnose` (test de connexion sans dépense) et `link_card` (relier une demande bloquée à l'identifiant de carte ZiiroPay). Lecture de la réponse de création plus tolérante (`cardId`, `data.cardId`...).
 - Admin > Cartes : boutons « Tester la connexion ZiiroPay » et « Relier une carte à une demande (secours) ».
 - Redéployer les Edge Functions après le push.
+
+---
+# SPRINT 023 — Ambiances animées, chargement plus rapide, scanner corrigé
+
+## Ambiances (Admin > Promos & ambiance)
+Chaque ambiance active maintenant : guirlande de lumières qui scintillent sur les 4 bords, décor suspendu en haut (guirlande de sapin, glaçons, fanions, cœurs, feuilles, toiles et araignées), particules animées (neige, flocons, pétales, cœurs, confettis, feuilles, chauves-souris, étiquettes, papillons, bulles), scènes dans les coins (sapin, bonhomme de neige, maison en pain d'épices, cadeaux / citrouilles, chaudron, potions / ballons cœur / lapin, œufs, tulipes / palmier, soleil, vagues / drapeaux...), ornements sur les boutons et les cartes, neige sur les cartes et le portefeuille KATKOB (Noël, Hiver).
+Passages spéciaux toutes les 5 minutes (1er passage 12 s après l'ouverture) : Père Noël et ses rennes qui lâche des cadeaux et dit « Ho Ho Ho ! », sorcière sur son balai avec chauves-souris, cupidon qui lance des cœurs, lapin de Pâques qui saute en déposant des œufs. Feux d'artifice pour Réveillon, Nouvel an et Fête du drapeau.
+Nouvelle ambiance : **Pâques** (date mobile calculée automatiquement).
+Bouton « Voir le passage spécial maintenant » pour tester tout de suite. Le client peut couper les animations avec l'icône étincelle du bandeau (réglage mémorisé). Les animations respectent aussi l'option « réduire les animations » du téléphone.
+Tout est dessiné par l'application (aucune image, aucune police d'emojis à télécharger).
+
+## Lenteur au chargement : causes corrigées
+1. L'application attendait l'initialisation (préférences + session Supabase, qui peut contacter le réseau) AVANT d'afficher le moindre écran. Elle affiche maintenant tout de suite un écran de démarrage KATKOB.
+2. Le bandeau d'ambiance utilisait des emojis : sur le web, chaque appareil devait télécharger une très grosse police d'emojis. Remplacé par des dessins vectoriels.
+3. Un écran de chargement HTML apparaît dès l'ouverture du site (avant même Flutter) : `tools/add_splash.py`, branché dans `.github/workflows/ci.yml`.
+
+## Scanner de QR
+La page de scan était plus haute que l'écran : les boutons de sortie étaient poussés hors de l'écran et la page semblait figée. Les boutons « Retour », « ✕ » et « Saisir le code à la main » sont maintenant fixes et toujours visibles.
+
+## Fichiers de ce sprint
+`lib/main.dart`, `lib/shared/seasonal_fx.dart` (nouveau), `seasonal_data.dart`, `seasonal_ribbon.dart`, `ui.dart`, `brand.dart`, `lib/features/admin/admin_promos.dart`, `web/scan.html`, `tools/add_splash.py` (nouveau), `.github/workflows/ci.yml`.
+
+
+---
+# SPRINT 024 — Musique d'ambiance + correction du build rouge
+
+## Build rouge (CI #300)
+Cause : `lib/shared/seasonal_fx.dart` utilisait `ValueListenable` sans l'importer. Corrigé (import de `package:flutter/foundation.dart`).
+
+## Musique d'ambiance (Admin > Promos & ambiance > « Musique d'ambiance »)
+- Choisissez l'ambiance (Noël, Halloween...), puis **Ajouter une musique depuis mon appareil** (MP3, M4A, OGG, WAV; 15 Mo maximum). Elle est envoyée dans le stockage Supabase « ambiance-audio ».
+- Pour chaque musique : **Écouter / Arrêter**, **Activer / Désactiver**, **Volume** (0 à 100), **Supprimer** (efface aussi le fichier). Vous pouvez en ajouter autant que vous voulez par ambiance; la première musique active est jouée en boucle.
+- Côté clients : la musique joue en boucle sur le **site web** tant que l'ambiance est active. Les navigateurs interdisent le son avant un premier toucher : elle démarre au premier toucher de l'écran. Chaque client peut la couper avec l'icône note du bandeau d'accueil (mémorisé).
+- Dans l'application Android installée, la musique n'est pas jouée (lecture prévue pour le site web uniquement).
+- Installation : exécuter le SQL `022_ambiance_music.sql` (inclus dans `RUN_ALL_SQL_018_A_022.sql`), ajouter les fichiers du zip, **`pubspec.yaml` inclus** (nouvelles dépendances `file_picker` et `web`). Le build GitHub télécharge les nouvelles dépendances tout seul.
+
+## Fichiers de ce sprint
+`pubspec.yaml`, `lib/shared/seasonal_fx.dart`, `seasonal_ribbon.dart`, `ambient_music.dart` (nouveau), `ambient_audio_stub.dart` (nouveau), `ambient_audio_web.dart` (nouveau), `lib/features/admin/admin_promos.dart`, `supabase/migrations/022_ambiance_music.sql` (nouveau).

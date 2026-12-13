@@ -1,10 +1,10 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions;
 import '../../core/api.dart';
 import '../../core/providers.dart';
 import '../../shared/ambient_music.dart';
+import '../../shared/audio_picker.dart';
 import '../../shared/seasonal_data.dart';
 import '../../shared/seasonal_fx.dart';
 import '../../shared/ui.dart';
@@ -140,22 +140,21 @@ class _MusicManagerState extends ConsumerState<_MusicManager> {
   }
 
   Future<void> add() async {
-    final r = await FilePicker.platform.pickFiles(type: FileType.audio, withData: true);
-    if (r == null || r.files.isEmpty || !mounted) return;
-    final f = r.files.first;
-    final bytes = f.bytes;
-    if (bytes == null) { context.toast('Lecture du fichier impossible'); return; }
-    if (bytes.length > 15 * 1024 * 1024) { context.toast('Fichier trop lourd (15 Mo maximum)'); return; }
-    final title = await promptDialog(context, 'Titre de la musique', hint: f.name);
+    if (!audioPickerSupported) { context.toast('Ajout de musique: ouvrez le panneau d\'administration depuis le site web (navigateur)'); return; }
+    final picked = await pickAudioFile();
+    if (picked == null || !mounted) return;
+    if (picked.bytes.length > 15 * 1024 * 1024) { context.toast('Fichier trop lourd (15 Mo maximum)'); return; }
+    final title = await promptDialog(context, 'Titre de la musique', hint: picked.name);
     if (title == null || !mounted) return;
-    final ext = (f.extension ?? 'mp3').toLowerCase();
+    final ext = picked.name.contains('.') ? picked.name.split('.').last.toLowerCase() : 'mp3';
     const mimes = {'mp3': 'audio/mpeg', 'm4a': 'audio/mp4', 'aac': 'audio/aac', 'ogg': 'audio/ogg', 'oga': 'audio/ogg', 'wav': 'audio/wav', 'webm': 'audio/webm'};
-    final safe = f.name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9._-]'), '_');
+    final mime = picked.mime.startsWith('audio/') ? picked.mime : (mimes[ext] ?? 'audio/mpeg');
+    final safe = picked.name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9._-]'), '_');
     final path = 'music/$ev/${DateTime.now().millisecondsSinceEpoch}_$safe';
     setState(() => busy = true);
     final ok = await guard(context, () async {
-      await sb.storage.from('ambiance-audio').uploadBinary(path, bytes, fileOptions: FileOptions(contentType: mimes[ext] ?? 'audio/mpeg', upsert: false));
-      await rpc('admin_add_music', {'p_event': ev, 'p_title': title.isEmpty ? f.name : title, 'p_path': path, 'p_volume': 0.5});
+      await sb.storage.from('ambiance-audio').uploadBinary(path, picked.bytes, fileOptions: FileOptions(contentType: mime, upsert: false));
+      await rpc('admin_add_music', {'p_event': ev, 'p_title': title.isEmpty ? picked.name : title, 'p_path': path, 'p_volume': 0.5});
     }, ok: 'Musique ajoutée');
     if (mounted) { setState(() => busy = false); if (ok) reload(); }
   }

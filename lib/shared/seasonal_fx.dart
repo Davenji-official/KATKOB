@@ -1,8 +1,11 @@
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/api.dart' show n, s;
 import '../core/providers.dart';
+import 'ambient_music.dart';
 
 // =====================================================================================================
 //  AMBIANCES ANIMÉES — tout est dessiné en vectoriel (aucune image, aucune police d'emojis à télécharger).
@@ -905,18 +908,52 @@ class _FxPainter extends CustomPainter {
 }
 
 // ------------------------------------------------------------------ superposition plein écran
-class SeasonalOverlay extends ConsumerWidget {
+class SeasonalOverlay extends ConsumerStatefulWidget {
   final Widget child;
   const SeasonalOverlay({super.key, required this.child});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SeasonalOverlay> createState() => _SeasonalOverlayState();
+}
+
+class _SeasonalOverlayState extends ConsumerState<SeasonalOverlay> {
+  final AmbientAudio _audio = createAmbientAudio();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _syncMusic(); });
+  }
+
+  @override
+  void dispose() {
+    _audio.stop();
+    super.dispose();
+  }
+
+  /// Joue (en boucle) la première musique active de l'ambiance en cours, sauf si le client l'a coupée.
+  void _syncMusic() {
+    final on = ref.read(musicEnabledProvider);
+    final tracks = ref.read(activeMusicProvider).valueOrNull ?? const <Map<String, dynamic>>[];
+    if (!on || tracks.isEmpty) { _audio.stop(); return; }
+    final t = tracks.first;
+    _audio.play(musicUrl(s(t['storage_path'])), n(t['volume']).toDouble());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<AsyncValue<List<Map<String, dynamic>>>>(activeMusicProvider, (prev, next) => _syncMusic());
+    ref.listen<bool>(musicEnabledProvider, (prev, next) => _syncMusic());
     final id = ref.watch(seasonalEventProvider)?.id;
     final on = ref.watch(fxEnabledProvider);
     final reduce = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    return Stack(fit: StackFit.expand, children: [
-      child,
-      if (id != null && on && !reduce && _bulbColors.containsKey(id)) Positioned.fill(child: IgnorePointer(child: RepaintBoundary(child: _FxLayer(key: ValueKey(id), id: id)))),
-    ]);
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => _audio.retry(),
+      child: Stack(fit: StackFit.expand, children: [
+        widget.child,
+        if (id != null && on && !reduce && _bulbColors.containsKey(id)) Positioned.fill(child: IgnorePointer(child: RepaintBoundary(child: _FxLayer(key: ValueKey(id), id: id)))),
+      ]),
+    );
   }
 }
 

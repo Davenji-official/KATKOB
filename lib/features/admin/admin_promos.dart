@@ -133,6 +133,18 @@ class _MusicManagerState extends ConsumerState<_MusicManager> {
     setState(() { _f = _load(); });
   }
 
+  Future<void> saveMode(String v) async {
+    final why = await promptDialog(context, 'Justification');
+    if (why == null || why.isEmpty || !mounted) return;
+    final raw = ref.read(settingsP).valueOrNull?['music_playback'];
+    final cfg = raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+    cfg[ev] = v;
+    await guard(context, () async {
+      await rpc('admin_set_setting', {'p_key': 'music_playback', 'p_value': cfg, 'p_reason': why});
+      ref.invalidate(settingsP);
+    }, ok: 'Mode de lecture enregistré');
+  }
+
   @override
   void dispose() {
     _prev.stop();
@@ -164,9 +176,12 @@ class _MusicManagerState extends ConsumerState<_MusicManager> {
     final p = ref.watch(paletteProvider);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Section('Musique d\'ambiance'),
-      Text('Ajoutez un fichier audio (MP3, M4A, OGG, WAV; 15 Mo maximum) depuis votre appareil pour une ambiance. Il est joué en boucle pour tous les clients sur le site web pendant que l\'ambiance est active. Les navigateurs démarrent le son au premier toucher de l\'écran. Chaque client peut couper la musique avec l\'icône note du bandeau.', style: TextStyle(color: p.muted, fontSize: 12)),
+      Text('Ajoutez autant de fichiers audio que vous voulez (MP3, M4A, OGG, WAV; 15 Mo maximum chacun) pour une ambiance. Ils passent en continu pour tous les clients sur le site web pendant que l\'ambiance est active, avec des fondus doux entre les pistes. Chaque client reprend là où il s\'était arrêté, la musique se met en pause quand il quitte l\'application ou éteint l\'écran, et il peut la couper avec l\'icône note du bandeau. Le son démarre au premier toucher de l\'écran (règle des navigateurs).', style: TextStyle(color: p.muted, fontSize: 12)),
       const SizedBox(height: 8),
       Chips([for (final e in seasonalEvents) e.id], ev, (v) { _prev.stop(); setState(() { ev = v; playing = null; _f = _load(); }); }, labelOf: (v) => seasonalById(v)?.label ?? v),
+      const SizedBox(height: 8),
+      Text('Ordre de lecture des pistes actives de cette ambiance', style: TextStyle(color: p.text, fontWeight: FontWeight.w700, fontSize: 13)),
+      Chips(const ['order', 'random'], (ref.watch(settingsP).valueOrNull?['music_playback'] is Map && '${(ref.watch(settingsP).valueOrNull?['music_playback'] as Map)[ev]}' == 'random') ? 'random' : 'order', saveMode, labelOf: (v) => v == 'order' ? 'Dans l\'ordre d\'ajout' : 'Au hasard'),
       const SizedBox(height: 8),
       KButton('Ajouter une musique depuis mon appareil', icon: Icons.upload_file, loading: busy, onPressed: add),
       FutureBuilder<Rows>(future: _f, builder: (c, snap) {

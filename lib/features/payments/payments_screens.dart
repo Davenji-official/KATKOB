@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/api.dart';
 import '../../core/i18n.dart';
 import '../../core/providers.dart';
+import '../../shared/brand.dart';
 import '../../shared/ui.dart';
 
 // ---------- Recevoir: QR personnel ----------

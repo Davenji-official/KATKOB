@@ -149,3 +149,17 @@ class AmbientAudio {
 }
 
 AmbientAudio createAmbientAudio() => AmbientAudio();
+
+/// Mémoire de session du navigateur: survit à un rechargement ou à un aller-retour dans la plateforme,
+/// mais disparaît quand l'utilisateur ferme complètement l'onglet ou le navigateur.
+String? sessionGet(String key) {
+  try { return web.window.sessionStorage.getItem(key); } catch (_) { return null; }
+}
+
+void sessionSet(String key, String value) {
+  try { web.window.sessionStorage.setItem(key, value); } catch (_) {}
+}
+
+void sessionRemove(String key) {
+  try { web.window.sessionStorage.removeItem(key); } catch (_) {}
+}

@@ -13,3 +13,9 @@ class AmbientAudio {
 }
 
 AmbientAudio createAmbientAudio() => AmbientAudio();
+
+// Mémoire de session (en mémoire seulement: effacée à la fermeture de l'application).
+final Map<String, String> _session = {};
+String? sessionGet(String key) => _session[key];
+void sessionSet(String key, String value) { _session[key] = value; }
+void sessionRemove(String key) { _session.remove(key); }

@@ -6,6 +6,7 @@ import 'core/config.dart';
 import 'core/providers.dart';
 import 'core/router.dart';
 import 'core/theme.dart';
+import 'features/admin/impersonation.dart';
 import 'shared/seasonal_fx.dart';
 
 Future<void> main() async {
@@ -42,12 +43,9 @@ class _BootState extends State<_Boot> {
           debugShowCheckedModeBanner: false,
           home: Scaffold(
             backgroundColor: const Color(0xFF070B18),
-            body: Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const Text('KATKOB', style: TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w800, letterSpacing: 3)),
-              const SizedBox(height: 22),
-              if (!bad) const SizedBox(width: 34, height: 34, child: CircularProgressIndicator(strokeWidth: 4, color: Color(0xFF2563EB))),
-              if (bad) const Text('Connexion impossible. Vérifiez votre réseau puis rechargez la page.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
-            ]))),
+            body: Center(child: bad
+                ? const Padding(padding: EdgeInsets.all(24), child: Text('Connexion impossible. Vérifiez votre réseau puis rechargez la page.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)))
+                : const SizedBox(width: 30, height: 30, child: CircularProgressIndicator(strokeWidth: 3, color: Color(0xFF2563EB)))),
           ),
         );
       },
@@ -69,7 +67,7 @@ class KatkobApp extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       theme: buildTheme(p),
       routerConfig: ref.watch(routerProvider),
-      builder: (context, child) => SeasonalOverlay(child: child ?? const SizedBox.shrink()),
+      builder: (context, child) => SeasonalOverlay(child: ImpersonationFrame(child: child ?? const SizedBox.shrink())),
     );
   }
 }

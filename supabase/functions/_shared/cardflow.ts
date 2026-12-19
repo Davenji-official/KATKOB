@@ -42,7 +42,10 @@ export async function processIssuance(sb: SB, issuer: HttpCardIssuer, reference:
     }
     if (kyc?.provider_status !== "approuve" || !kyc.provider_customer_id) { await sb.rpc("issuance_creation_failed", { p_ref: reference, p_error: "Vérification carte non approuvée" }); return { ok: false, status: "creation_echouee", message: "Vérification carte requise. Aucun frais prélevé." }; }
     try {   // liquidités du compte marchand chez l'émetteur
-      const need = Number(r.initial_funding) + Number(env("ISSUER_BALANCE_BUFFER_USD") || "5");
+      const { data: pfs } = await sb.from("application_settings").select("value").eq("key", "card_provider_fees").maybeSingle();
+      const pf = (pfs?.value ?? {}) as Record<string, unknown>;
+      const provFee = Number(pf.creation_fixed ?? 2.5) + Number(pf.creation_percent ?? 2) / 100 * Number(r.initial_funding);   // frais de création facturés par ZiiroPay
+      const need = Number(r.initial_funding) + provFee + Number(env("ISSUER_BALANCE_BUFFER_USD") || "5");
       if (!issuer.isSandbox && await issuer.mainBalance() < need) { await touchProvider(sb, "card_issuer", "Liquidités insuffisantes pour créer une carte"); return { ok: true, status: "paiement_reserve", message: "Votre demande est en file d'attente. Elle sera traitée dès que possible." }; }
     } catch { return { ok: true, status: "paiement_reserve", message: "Service momentanément indisponible. Votre demande est en file d'attente." }; }
     const { data: prof } = await sb.from("profiles").select("full_name").eq("id", r.user_id).single();

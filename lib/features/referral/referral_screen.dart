@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api.dart';
@@ -18,7 +19,8 @@ class ReferralScreen extends ConsumerWidget {
       final active = n(d['active_direct']).toInt();
       final amb = n(d['ambassador_threshold']).toInt(), elite = n(d['elite_threshold']).toInt();
       final target = d['is_ambassador'] == true ? elite + 1 : amb;
-      final link = 'https://katkob.cash/#/register?ref=${d['code']}';
+      final base = kIsWeb ? Uri.base : Uri.parse('https://davenji-official.github.io/KATKOB/');
+      final link = base.replace(queryParameters: {'ref': '${d['code']}'}, fragment: '/register').toString();
       return RefreshIndicator(onRefresh: () async { ref.invalidate(refDashP); ref.invalidate(commissionsP); }, child: ListView(padding: const EdgeInsets.all(16), children: [
         KCard(gradient: LinearGradient(colors: p.card), child: Column(children: [
           Text('Votre code', style: TextStyle(color: p.cardText.withAlpha(200))), const SizedBox(height: 4),

@@ -27,7 +27,7 @@ export const normalizePhone = (p: string) => {
 export const MIN_DEPOSIT_HTG = 20;
 
 // ===== ENCAISSEMENT =====
-export async function createPayment(p: { reference: string; amount: number; method: "moncash" | "natcash"; phone?: string }) {
+export async function createPayment(p: { reference: string; amount: number; method: string; phone?: string }) {
   if (p.amount < MIN_DEPOSIT_HTG) throw new GatewayRejected(`Montant minimum: ${MIN_DEPOSIT_HTG} HTG`);
   const ussd = !!p.phone;
   const body: Record<string, unknown> = { client_id: env("GATEWAY_CLIENT_ID"), refference_id: p.reference, montant: p.amount, payment_method: ussd ? `${p.method}_ussd` : p.method };

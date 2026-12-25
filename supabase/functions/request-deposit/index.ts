@@ -6,9 +6,9 @@ Deno.serve(async (req) => {
   const au = await authUser(req); if (!au) return json({ ok: false, message: "Non authentifié" }, 401);
   const { provider, amount, currency, phone, target_currency, ussd } = await req.json().catch(() => ({}));
   const sb = admin();
-  if (!["moncash", "natcash"].includes(provider)) return json({ ok: false, message: "Moyen de paiement invalide" }, 400);
+  if (!["moncash", "natcash", "kashpaw", "carte", "all"].includes(provider)) return json({ ok: false, message: "Moyen de paiement invalide" }, 400);
   const miss = missingEnv(gw.GATEWAY_REQUIRED);
-  if (miss.length || (await moduleState(sb, provider)) !== "operationnel") return configRequired(provider === "natcash" ? "NatCash" : "MonCash", miss.length ? ["configuration du service"] : ["activer le module dans l'administration"]);
+  if (miss.length || (await moduleState(sb, provider === "natcash" ? "natcash" : "moncash")) !== "operationnel") return configRequired(provider === "natcash" ? "NatCash" : "MonCash", miss.length ? ["configuration du service"] : ["activer le module dans l'administration"]);
   if (currency !== "HTG") return json({ ok: false, state: "indisponible", message: "Les dépôts se font en HTG." });
   if (Number(amount) < gw.MIN_DEPOSIT_HTG) return json({ ok: false, message: `Montant minimum: ${gw.MIN_DEPOSIT_HTG} HTG` }, 400);
   if (ussd && !phone) return json({ ok: false, message: "Numéro de téléphone requis pour l'invite sur téléphone." }, 400);

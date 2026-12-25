@@ -24,7 +24,9 @@ class _OpsState extends ConsumerState<OperationsScreen> {
     final p = ref.watch(paletteProvider);
     return KPage(
       title: L.t('history'),
-      body: asyncBody(ref.watch(txP), (rows) {
+      actions: [TextButton(onPressed: () async { await rpc('clear_my_history'); ref.invalidate(clearedP); }, child: const Text('Effacer'))],
+      body: asyncBody(ref.watch(txP), (all) {
+        final rows = visibleHistory(ref, all);
         final list = rows.where((t) {
           final d = DateTime.tryParse('${t['created_at']}')?.toLocal();
           final okM = month == 'Tout' || (d != null && mois[d.month - 1] == month);
@@ -184,7 +186,7 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
   String? lastRef, info, payUrl;
   Timer? poll;
   int ticks = 0;
-  static const names = {'moncash': 'MonCash', 'natcash': 'NatCash'};
+  static const names = {'moncash': 'MonCash', 'natcash': 'NatCash', 'kashpaw': 'Kashpaw', 'carte': 'Carte', 'all': 'Autres'};
   // Confirmation AUTOMATIQUE: l'application contrôle les dépôts en attente toutes les 5 s (jusqu'à 20 min) sans aucune action de l'utilisateur.
   void startPolling() {
     poll?.cancel(); ticks = 0;
@@ -217,8 +219,8 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
       final dir = widget.deposit ? 'deposit' : 'withdrawal';
       // Portefeuille USD: le client saisit des USD, on calcule les gourdes à payer (dépôt) ou à recevoir (retrait).
       final r = wallet == 'USD'
-          ? await rpc('quote_conversion_target', {'p_channel': provider, 'p_direction': dir, 'p_wallet_amount': a, 'p_wallet_cur': 'USD'})
-          : await rpc('quote_conversion', {'p_channel': provider, 'p_direction': dir, 'p_amount': a, 'p_paid_cur': 'HTG', 'p_wallet_cur': wallet});
+          ? await rpc('quote_conversion_target', {'p_channel': (provider == 'natcash' ? 'natcash' : 'moncash'), 'p_direction': dir, 'p_wallet_amount': a, 'p_wallet_cur': 'USD'})
+          : await rpc('quote_conversion', {'p_channel': (provider == 'natcash' ? 'natcash' : 'moncash'), 'p_direction': dir, 'p_amount': a, 'p_paid_cur': 'HTG', 'p_wallet_cur': wallet});
       if (mounted) setState(() { quote = Map<String, dynamic>.from(r as Map); quoteErr = null; });
     } catch (e) { if (mounted) setState(() { quote = null; quoteErr = errMsg(e); }); }
   }
@@ -230,7 +232,7 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
     setState(() { busy = true; info = null; });
     try {
       final r = await callFn(widget.deposit ? 'request-deposit' : 'request-withdrawal', widget.deposit
-          ? {'provider': provider, 'amount': paid, 'currency': 'HTG', 'phone': phone.text.trim(), 'target_currency': wallet, 'ussd': ussd}
+          ? {'provider': provider, 'amount': paid, 'currency': 'HTG', 'phone': phone.text.trim(), 'target_currency': wallet, 'ussd': ussd && (provider == 'moncash' || provider == 'natcash')}
           : {'provider': provider, 'amount': paid, 'currency': 'HTG', 'phone': phone.text.trim(), 'source_currency': wallet});
       if (r['ok'] == true) {
         lastRef = s(r['reference']);
@@ -266,8 +268,8 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
     final q = quote;
     final rate = q?['rate'];
     return KPage(title: dep ? L.t('deposit') : L.t('withdraw'), scroll: true, body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      StateBanner(moduleState(st, provider), names[provider]!),
-      Row(children: [for (final k in names.keys) Expanded(child: Padding(padding: const EdgeInsets.only(right: 8), child: KCard(color: provider == k ? p.primary : p.surface, pad: const EdgeInsets.symmetric(vertical: 14), onTap: () { setState(() => provider = k); doQuote(); }, child: Center(child: Text(names[k]!, style: TextStyle(fontWeight: FontWeight.w700, color: provider == k ? p.onPrimary : p.text))))))]),
+      StateBanner(moduleState(st, (provider == 'natcash' ? 'natcash' : 'moncash')), names[provider]!),
+      Row(children: [for (final k in names.keys.where((k) => dep || k == 'moncash' || k == 'natcash')) Expanded(child: Padding(padding: const EdgeInsets.only(right: 8), child: KCard(color: provider == k ? p.primary : p.surface, pad: const EdgeInsets.symmetric(vertical: 14), onTap: () { setState(() => provider = k); doQuote(); }, child: Center(child: Text(names[k]!, style: TextStyle(fontWeight: FontWeight.w700, color: provider == k ? p.onPrimary : p.text))))))]),
       const SizedBox(height: 14),
       Text(dep ? 'Portefeuille à créditer' : 'Portefeuille à débiter', style: TextStyle(color: p.muted, fontSize: 12)), const SizedBox(height: 6),
       Chips(const ['HTG', 'USD'], wallet, (v) { setState(() => wallet = v); doQuote(); }),

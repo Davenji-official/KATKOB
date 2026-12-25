@@ -9,7 +9,7 @@ if 'kk-splash' in html:
 
 SPLASH = (
     '<div id="kk-splash" style="position:fixed;inset:0;z-index:99999;background:#070b18;display:flex;align-items:center;justify-content:center">'
-    '<div class="kk-spin"></div>'
+    '<div class="kk-spin"></div><div style="position:absolute;top:58%;color:#fff;font:800 24px system-ui;letter-spacing:4px">KATKOB</div>'
     '<style>@keyframes kkspin{to{transform:rotate(360deg)}}'
     '.kk-spin{width:30px;height:30px;border:3px solid #1e293b;border-top-color:#2563eb;border-radius:50%;animation:kkspin .9s linear infinite}</style></div>'
     '<script>window.addEventListener("flutter-first-frame",function(){var s=document.getElementById("kk-splash");'

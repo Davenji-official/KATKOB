@@ -249,7 +249,7 @@ class NotificationsScreen extends ConsumerWidget {
     final p = ref.watch(paletteProvider);
     return KPage(
       title: L.t('notifications'),
-      actions: [TextButton(onPressed: () async { await rpc('mark_notifications_read'); ref.invalidate(notifsP); }, child: Text('Tout lire', style: TextStyle(color: p.primary)))],
+      actions: [IconButton(tooltip: 'Tout effacer', icon: const Icon(Icons.delete_sweep_outlined), onPressed: () async { await rpc('clear_my_notifications'); ref.invalidate(notifsP); }), TextButton(onPressed: () async { await rpc('mark_notifications_read'); ref.invalidate(notifsP); }, child: Text('Tout lire', style: TextStyle(color: p.primary)))],
       body: asyncBody(ref.watch(notifsP), (rows) => rows.isEmpty ? Center(child: Text(L.t('empty'), style: TextStyle(color: p.muted))) : ListView(padding: const EdgeInsets.all(16), children: [
         for (final n_ in rows) Padding(padding: const EdgeInsets.only(bottom: 8), child: KCard(color: n_['read'] == true ? p.surface : p.surface2, child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Icon(Icons.notifications, color: n_['read'] == true ? p.muted : p.primary, size: 20), const SizedBox(width: 10),

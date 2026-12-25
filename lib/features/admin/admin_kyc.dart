@@ -51,6 +51,15 @@ class KycCard extends ConsumerWidget {
         TextButton(onPressed: () => decide('verifie', 2), child: const Text('Niveau 2')),
         TextButton(onPressed: () => decide('complement_requis', 0), child: const Text('Demander un complément')),
         TextButton(onPressed: () => decide('refuse', 0), child: Text('Refuser', style: TextStyle(color: p.negative))),
+        TextButton.icon(icon: Icon(Icons.delete_outline, color: p.negative, size: 18), label: const Text('Supprimer'), onPressed: () async {
+          final why = await promptDialog(context, 'Suppression définitive. Motif :');
+          if (why == null || why.isEmpty || !context.mounted) return;
+          await guard(context, () async {
+            final paths = List<String>.from(await rpc('admin_delete_kyc', {'p_kyc': id, 'p_reason': why}) as List);
+            if (paths.isNotEmpty) await sb.storage.from('kyc').remove(paths);
+            onChanged();
+          }, ok: 'Dossier supprimé');
+        }),
       ]),
     ])));
   }

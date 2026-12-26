@@ -50,6 +50,8 @@ async function kycSubmit(sb: SB, issuer: HttpCardIssuer, userId: string) {
   const missing = Object.keys(REQUIRED_LABELS).filter((f) => !String(params[f] ?? "").trim());
   if (missing.length) return { ok: false, status: "formulaire_requis", message: "Champs manquants: " + missing.map((f) => REQUIRED_LABELS[f]).join(", ") + "." };
   try {
+    // Rattachement à un client ZiiroPay existant: identifiant posé uniquement par l'administrateur (SQL), après vérification d'identité.
+    if (k.provider_customer_id) (params as Record<string, string>).customer_id = String(k.provider_customer_id);
     await issuer.kycSubmit(params, img);
     await sb.rpc("card_kyc_set_status", { p_user: userId, p_status: "en_cours", p_customer: null, p_error: null });
     try { await refreshCardKyc(sb, issuer, userId); } catch { /* la décision peut prendre un moment */ }

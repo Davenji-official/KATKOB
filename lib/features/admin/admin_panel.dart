@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/api.dart';
 import '../../core/config.dart';
 import 'admin_kyc.dart';
+import 'impersonation.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../shared/brand.dart';
@@ -319,6 +320,8 @@ class AdminUserDetail extends ConsumerWidget {
         KButton('Envoyer un lien de réinitialisation du mot de passe', secondary: true, icon: Icons.mail_lock_outlined, onPressed: () => act(() => sb.auth.resetPasswordForEmail(s(pr['email'])), 'Lien envoyé')),
         const SizedBox(height: 8),
         AdminUserKyc(userId),
+        const SizedBox(height: 8),
+        KButton('Prendre le contrôle du compte', icon: Icons.switch_account_outlined, onPressed: () => startImpersonation(context, ref, userId, s(pr['full_name']))),
         const SizedBox(height: 8),
         KButton('Dossier complet (imprimer / PDF)', icon: Icons.picture_as_pdf_outlined, onPressed: () => guard(context, () async {
           final tok = '${await rpc('admin_dossier_token', {'p_user': userId})}';

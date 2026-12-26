@@ -1,3 +1,4 @@
+import '../../shared/brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -57,6 +58,7 @@ class IssuedVisaCard extends StatelessWidget {
             decoration: BoxDecoration(color: const Color(0x33FFFFFF), borderRadius: BorderRadius.circular(10)),
             child: Text(status.toUpperCase(), style: const TextStyle(color: white, fontSize: 10, fontWeight: FontWeight.w700)),
           ),
+          const KLogo(height: 30),
           IconButton(
             tooltip: shown ? 'Masquer les informations' : 'Afficher les informations',
             visualDensity: VisualDensity.compact,

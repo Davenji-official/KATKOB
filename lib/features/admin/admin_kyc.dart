@@ -1,3 +1,5 @@
+import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api.dart';
@@ -51,6 +53,21 @@ class KycCard extends ConsumerWidget {
         TextButton(onPressed: () => decide('verifie', 2), child: const Text('Niveau 2')),
         TextButton(onPressed: () => decide('complement_requis', 0), child: const Text('Demander un complément')),
         TextButton(onPressed: () => decide('refuse', 0), child: Text('Refuser', style: TextStyle(color: p.negative))),
+        TextButton.icon(icon: const Icon(Icons.upload_file, size: 18), label: const Text('Remplacer une pièce'), onPressed: () async {
+          final kind = await showDialog<String>(context: context, builder: (ctx) => SimpleDialog(title: const Text('Quelle pièce ?'), children: [
+            for (final e in {'id_front': 'Recto', 'id_back': 'Verso', 'selfie': 'Selfie', 'address_proof': 'Preuve d\'adresse'}.entries)
+              SimpleDialogOption(onPressed: () => Navigator.pop(ctx, e.key), child: Text(e.value)),
+          ]));
+          if (kind == null || !context.mounted) return;
+          final x = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 85, maxWidth: 2000);
+          if (x == null || !context.mounted) return;
+          await guard(context, () async {
+            final path = '${k['user_id']}/admin_${DateTime.now().millisecondsSinceEpoch}_$kind.jpg';
+            await sb.storage.from('kyc').uploadBinary(path, await x.readAsBytes(), fileOptions: const FileOptions(contentType: 'image/jpeg'));
+            await rpc('admin_replace_kyc_doc', {'p_kyc': id, 'p_kind': kind, 'p_path': path});
+            onChanged();
+          }, ok: 'Pièce remplacée');
+        }),
         TextButton.icon(icon: Icon(Icons.delete_outline, color: p.negative, size: 18), label: const Text('Supprimer'), onPressed: () async {
           final why = await promptDialog(context, 'Suppression définitive. Motif :');
           if (why == null || why.isEmpty || !context.mounted) return;

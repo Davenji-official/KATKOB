@@ -186,7 +186,7 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
   String? lastRef, info, payUrl;
   Timer? poll;
   int ticks = 0;
-  static const names = {'moncash': 'MonCash', 'natcash': 'NatCash', 'kashpaw': 'Kashpaw', 'carte': 'Carte', 'all': 'Autres'};
+  static const names = {'moncash': 'MonCash', 'natcash': 'NatCash', 'kashpaw': 'Kashpaw', 'all': 'Autres'};
   // Confirmation AUTOMATIQUE: l'application contrôle les dépôts en attente toutes les 5 s (jusqu'à 20 min) sans aucune action de l'utilisateur.
   void startPolling() {
     poll?.cancel(); ticks = 0;

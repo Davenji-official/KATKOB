@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+import 'kyc_editor.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions;
 import 'package:flutter/material.dart';
@@ -53,6 +56,26 @@ class KycCard extends ConsumerWidget {
         TextButton(onPressed: () => decide('verifie', 2), child: const Text('Niveau 2')),
         TextButton(onPressed: () => decide('complement_requis', 0), child: const Text('Demander un complément')),
         TextButton(onPressed: () => decide('refuse', 0), child: Text('Refuser', style: TextStyle(color: p.negative))),
+        TextButton.icon(icon: const Icon(Icons.crop_rotate, size: 18), label: const Text('Modifier une pièce'), onPressed: () async {
+          await guard(context, () async {
+            final docs = await sb.from('kyc_documents').select('kind,storage_path').eq('kyc_id', id);
+            if (!context.mounted) return;
+            final doc = await showDialog<Map<String, dynamic>>(context: context, builder: (ctx) => SimpleDialog(title: const Text('Quelle pièce ?'), children: [
+              for (final d in docs) SimpleDialogOption(onPressed: () => Navigator.pop(ctx, d),
+                child: Text({'id_front': 'Recto', 'id_back': 'Verso', 'selfie': 'Selfie', 'address_proof': 'Preuve d\'adresse'}[d['kind']] ?? 'Autre')),
+            ]));
+            if (doc == null) return;
+            final bytes = await sb.storage.from('kyc').download('${doc['storage_path']}');
+            final image = (await (await ui.instantiateImageCodec(bytes)).getNextFrame()).image;
+            if (!context.mounted) return;
+            final png = await Navigator.of(context).push<Uint8List>(MaterialPageRoute(builder: (_) => KycEditor(image)));
+            if (png == null) return;
+            final path = '${k['user_id']}/admin_${DateTime.now().millisecondsSinceEpoch}_${doc['kind']}.png';
+            await sb.storage.from('kyc').uploadBinary(path, png, fileOptions: const FileOptions(contentType: 'image/png'));
+            await rpc('admin_replace_kyc_doc', {'p_kyc': id, 'p_kind': doc['kind'], 'p_path': path});
+            onChanged();
+          });
+        }),
         TextButton.icon(icon: const Icon(Icons.upload_file, size: 18), label: const Text('Remplacer une pièce'), onPressed: () async {
           final kind = await showDialog<String>(context: context, builder: (ctx) => SimpleDialog(title: const Text('Quelle pièce ?'), children: [
             for (final e in {'id_front': 'Recto', 'id_back': 'Verso', 'selfie': 'Selfie', 'address_proof': 'Preuve d\'adresse'}.entries)

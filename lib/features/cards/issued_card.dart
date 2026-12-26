@@ -1,4 +1,4 @@
-import '../../shared/brand.dart';
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -58,11 +58,7 @@ class IssuedVisaCard extends StatelessWidget {
             decoration: BoxDecoration(color: const Color(0x33FFFFFF), borderRadius: BorderRadius.circular(10)),
             child: Text(status.toUpperCase(), style: const TextStyle(color: white, fontSize: 10, fontWeight: FontWeight.w700)),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
-            child: Image.asset('assets/images/logo_carte.png', height: 34, filterQuality: FilterQuality.high),
-          ),
+          const _EmbossedLogo(),
           IconButton(
             tooltip: shown ? 'Masquer les informations' : 'Afficher les informations',
             visualDensity: VisualDensity.compact,
@@ -99,4 +95,19 @@ class IssuedVisaCard extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// Logo intégré à la carte: ombre en relief et halo bleu, sans fond.
+class _EmbossedLogo extends StatelessWidget {
+  const _EmbossedLogo();
+  Widget _tint(Color color, double blur) => ImageFiltered(
+      imageFilter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+      child: Image.asset('assets/images/logo_carte.png', height: 46, color: color, colorBlendMode: BlendMode.srcIn));
+  @override
+  Widget build(BuildContext context) => Stack(clipBehavior: Clip.none, children: [
+        _tint(const Color(0x9900B4FF), 9),
+        Transform.translate(offset: const Offset(-1, -1), child: _tint(const Color(0x99FFFFFF), .6)),
+        Transform.translate(offset: const Offset(2, 3), child: _tint(const Color(0xCC000000), 2.5)),
+        Image.asset('assets/images/logo_carte.png', height: 46, filterQuality: FilterQuality.high),
+      ]);
 }

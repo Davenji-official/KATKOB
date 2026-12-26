@@ -58,7 +58,11 @@ class IssuedVisaCard extends StatelessWidget {
             decoration: BoxDecoration(color: const Color(0x33FFFFFF), borderRadius: BorderRadius.circular(10)),
             child: Text(status.toUpperCase(), style: const TextStyle(color: white, fontSize: 10, fontWeight: FontWeight.w700)),
           ),
-          const KLogo(height: 30),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
+            child: Image.asset('assets/images/logo_carte.png', height: 34, filterQuality: FilterQuality.high),
+          ),
           IconButton(
             tooltip: shown ? 'Masquer les informations' : 'Afficher les informations',
             visualDensity: VisualDensity.compact,

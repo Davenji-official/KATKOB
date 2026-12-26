@@ -42,7 +42,7 @@ export class HttpCardIssuer {
     // Erreurs de configuration/transport: ce n'est PAS un refus du dossier du client (ne jamais marquer "refusé").
     if (r.status === 401 || r.status === 403) throw new Error(`ISSUER_AUTH_${r.status}: clé API ou mode (sandbox/live) invalide`);
     if (r.status === 413 || r.status === 414 || r.status === 431) throw new Error(`ISSUER_REQUEST_TOO_LARGE_${r.status}: changer ISSUER_KYC_IMAGE_MODE`);
-    if (r.status >= 400 || r.data?.success === false || r.data?.status === false) throw new IssuerRejected(String(pick(r.data, "message", "error", "errors") ?? `${what} (HTTP ${r.status})`).slice(0, 160));
+    if (r.status >= 400 || r.data?.success === false || r.data?.status === false) throw new IssuerRejected([pick(r.data, "message", "error"), r.data?.errors ? JSON.stringify(r.data.errors) : r.data?.data?.errors ? JSON.stringify(r.data.data.errors) : null].filter(Boolean).join(" ").slice(0, 300) || `${what} (HTTP ${r.status})`);
     return r.data;
   }
 

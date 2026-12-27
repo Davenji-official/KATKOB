@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/api.dart';
 import '../../core/config.dart';
 import 'admin_kyc.dart';
+import '../../shared/banner_media.dart';
 import 'impersonation.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
@@ -515,6 +516,7 @@ class _ContentState extends ConsumerState<AdminContent> {
         KField(maintMsg, 'Message affiché', lines: 2),
         KButton('Appliquer', secondary: true, onPressed: () => guard(context, () async { await rpc('admin_set_setting', {'p_key': 'maintenance', 'p_value': {'enabled': maint, 'message': maintMsg.text.trim()}, 'p_reason': maint ? 'Activation de la maintenance' : 'Fin de la maintenance'}); ref.invalidate(brandingP); }, ok: maint ? 'Maintenance activée' : 'Maintenance désactivée')),
       ])),
+      const BannerMediaManager(),
       Section('Bannières', trailing: TextButton.icon(onPressed: () => editBanner(null), icon: const Icon(Icons.add), label: const Text('Nouvelle'))),
       asyncBody(ref.watch(bannersAdminP), (rows) => Column(children: [
         if (rows.isEmpty) Text('Aucune bannière. Elles s\'affichent sur l\'accueil et/ou la page de connexion, sur le web et/ou le mobile.', style: TextStyle(color: p.muted, fontSize: 12)),

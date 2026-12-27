@@ -1177,6 +1177,7 @@ class _SeasonalOverlayState extends ConsumerState<SeasonalOverlay> {
       final pr = ref.read(prefsProvider);
       pr.setString('music_last_id', id);
       pr.setDouble('music_last_pos', _audio.position);
+      sessionSet('music_at', '${DateTime.now().millisecondsSinceEpoch}');
     } catch (_) {}
   }
 
@@ -1195,9 +1196,12 @@ class _SeasonalOverlayState extends ConsumerState<SeasonalOverlay> {
     }
     final pr = ref.read(prefsProvider);
     final lastId = pr.getString('music_last_id');
-    final lastPos = pr.getDouble('music_last_pos') ?? 0.0;
+    // Nouveau lancement: depuis le début. Reprise seulement au retour d'une action (même onglet, moins de 5 minutes).
+    final at = int.tryParse(sessionGet('music_at') ?? '') ?? 0;
+    final back = DateTime.now().millisecondsSinceEpoch - at < 5 * 60 * 1000;
+    final lastPos = back ? (pr.getDouble('music_last_pos') ?? 0.0) : 0.0;
     final resume = tracks.where((t) => s(t['id']) == lastId).toList();
-    if (resume.isNotEmpty) { _start(resume.first, startAt: lastPos); return; }
+    if (back && resume.isNotEmpty) { _start(resume.first, startAt: lastPos); return; }
     final i = ref.read(musicModeProvider) == 'random' ? _rnd.nextInt(tracks.length) : 0;
     _start(tracks[i]);
   }

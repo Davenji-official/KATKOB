@@ -1,11 +1,14 @@
 import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/providers.dart';
+import 'card_flip.dart';
 import 'package:flutter/services.dart';
 
 /// Carte Visa émise par le partenaire: dessin sobre et neutre (le design KATKOB reste réservé au portefeuille interne).
 /// Les informations sensibles (numéro complet, CVV, expiration) n'apparaissent que si [details] est fourni
 /// (affichage temporaire commandé par l'utilisateur, jamais stocké).
-class IssuedVisaCard extends StatelessWidget {
+class IssuedVisaCard extends ConsumerWidget {
   final String holder, last4, expiryMonth, expiryYear, status, currency;
   final num balance;
   final bool confirmed;
@@ -28,7 +31,8 @@ class IssuedVisaCard extends StatelessWidget {
   String _group(String raw) => raw.replaceAll(RegExp(r'\s'), '').replaceAllMapped(RegExp(r'.{1,4}'), (m) => '${m[0]} ').trim();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final event = ref.watch(seasonalEventProvider);
     final shown = details != null;
     final active = status == 'active';
     final y = expiryYear.length > 2 ? expiryYear.substring(expiryYear.length - 2) : expiryYear;
@@ -37,15 +41,11 @@ class IssuedVisaCard extends StatelessWidget {
         : (expiryMonth.isEmpty ? '••/••' : '${expiryMonth.padLeft(2, '0')}/$y');
     final number = shown ? _group((details!['number'] ?? '').toString()) : '•••• •••• •••• ${last4.isEmpty ? '••••' : last4}';
     const white = Colors.white;
-    return Container(
+    final front = Container(
       height: 222,
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
-        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF232A45), Color(0xFF0C0F1D)]),
-        boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 18, offset: Offset(0, 8))],
-        border: Border.all(color: const Color(0x22FFFFFF)),
-      ),
+      clipBehavior: Clip.antiAlias,
+      decoration: cardSkin(event),
+      child: CustomPaint(painter: CardPattern(event), child: Padding(padding: const EdgeInsets.all(18),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Container(width: 38, height: 28, decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), gradient: const LinearGradient(colors: [Color(0xFFE6C77A), Color(0xFFB8924A)]))),
@@ -92,8 +92,9 @@ class IssuedVisaCard extends StatelessWidget {
           ])),
           const Text('VISA', style: TextStyle(color: white, fontSize: 30, fontStyle: FontStyle.italic, fontWeight: FontWeight.w900, letterSpacing: 1)),
         ]),
-      ]),
+      ]))),
     );
+    return FlipCard(front: front, back: CardBack(event: event, holder: holder, last4: last4, cvv: shown ? (details!['cvv'] ?? '').toString() : ''));
   }
 }
 

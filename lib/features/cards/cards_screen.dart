@@ -89,8 +89,14 @@ class _CardsState extends ConsumerState<CardsTab> {
         final now = DateTime.now();
         final month = txs.where((t) { final d = DateTime.tryParse('${t['occurred_at']}')?.toLocal(); return d != null && d.month == now.month && d.year == now.year && t['status'] == 'autorisee'; }).fold<num>(0, (a, t) => a + n(t['amount']));
         final holder = s(prof?['full_name']).toUpperCase();
+        final pages = PageController(viewportFraction: .96, initialPage: idx < cards.length ? idx : 0);
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(height: 232, child: PageView(controller: PageController(viewportFraction: .96), onPageChanged: (i) => setState(() => idx = i), children: [
+          if (cards.length > 1) Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            IconButton(icon: const Icon(Icons.chevron_left), onPressed: () => pages.previousPage(duration: const Duration(milliseconds: 300), curve: Curves.easeOut)),
+            const Text('Changer de carte'),
+            IconButton(icon: const Icon(Icons.chevron_right), onPressed: () => pages.nextPage(duration: const Duration(milliseconds: 300), curve: Curves.easeOut)),
+          ]),
+          SizedBox(height: 232, child: PageView(controller: pages, onPageChanged: (i) => setState(() => idx = i), children: [
             for (final cd in cards) Padding(padding: const EdgeInsets.only(right: 8), child: IssuedVisaCard(
               holder: s(cd['holder_name']).isEmpty ? holder : s(cd['holder_name']).toUpperCase(),
               last4: s(cd['last4']), expiryMonth: s(cd['expiry_month']), expiryYear: s(cd['expiry_year']),

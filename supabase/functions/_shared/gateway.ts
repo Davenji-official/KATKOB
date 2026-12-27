@@ -91,7 +91,7 @@ export async function runPayout(w: { reference: string; amount: number; method: 
   let token: string;
   try { token = await auth(); } catch { return { state: "retry", message: "Service momentanément indisponible" }; }
   // 1) La référence existe-t-elle déjà ? (reprise après timeout, aucun doublon possible)
-  try { const ex = await verifyWithdrawal(token, w.reference); if (ex) return ex; } catch { return { state: "retry", message: "Vérification impossible pour le moment" }; }
+  try { const ex = await verifyWithdrawal(token, w.reference); if (ex) return ex; } catch (e) { return { state: "retry", message: "Vérification impossible pour le moment [" + String((e as Error).message).slice(0, 60) + "]" }; }
   // 2) Trésorerie suffisante ? (marge pour les frais du prestataire)
   try {
     const margin = Number(env("GATEWAY_PAYOUT_MARGIN_PCT") || "5") / 100;
@@ -104,12 +104,12 @@ export async function runPayout(w: { reference: string; amount: number; method: 
   const body = { amount: w.amount, method: w.method, recipient, reference: w.reference };
   try {
     const t2 = await call("POST", "api/auth/marchand/withdrawal-token", { ...body, timestamp: ts, withdrawal_signature: sig }, token);
-    if (t2.status !== 200 || !t2.data?.withdrawal_token) return { state: "retry", message: "Autorisation de retrait refusée, nouvelle tentative plus tard" };
+    if (t2.status !== 200 || !t2.data?.withdrawal_token) return { state: "retry", message: `Autorisation de retrait refusée [HTTP ${t2.status} ${t2.data?.error_code ?? ""} ${String(t2.data?.message ?? "").slice(0, 80)}]` };
     const r = await call("POST", "api/withdraw/marchand", body, t2.data.withdrawal_token);
     const code = String(r.data?.error_code ?? "");
     if (r.status === 200 && r.data?.success) return { state: "confirmed", providerRef: String(r.data.data?.transaction_id ?? ""), providerFee: Number(r.data.data?.fee ?? 0) };
     if (r.status === 429 || code === "WITHDRAWAL_COOLDOWN") return { state: "retry", message: "File d'attente: traitement dans quelques minutes" };
-    if (code === "INSUFFICIENT_BALANCE" || code === "METHOD_NOT_CONFIGURED" || code === "TOKEN_ALREADY_USED" || r.status === 401) return { state: "retry", message: "Service momentanément indisponible" };
+    if (code === "INSUFFICIENT_BALANCE" || code === "METHOD_NOT_CONFIGURED" || code === "TOKEN_ALREADY_USED" || r.status === 401) return { state: "retry", message: `Service momentanément indisponible [HTTP ${r.status} ${code}]` };
     if (r.status === 409 || code === "DUPLICATE_REFERENCE") { const ex = await verifyWithdrawal(token, w.reference); return ex ?? { state: "pending", message: "Vérification en cours" }; }
     if (r.status === 400 && (code === "API_TRANSFER_FAILED" || r.data?.data?.status === "failed")) return { state: "failed", message: "Numéro invalide ou transfert refusé" };
     return { state: "pending", message: "Résultat en cours de vérification" };

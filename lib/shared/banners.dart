@@ -1,3 +1,4 @@
+import 'banner_media.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +30,7 @@ class _BannerState extends ConsumerState<BannerStrip> {
         decoration: BoxDecoration(color: c(s(b['style'])).withAlpha(34), borderRadius: BorderRadius.circular(18), border: Border.all(color: c(s(b['style'])).withAlpha(110))),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            BannerMedia(s(b['id']), key: ValueKey(s(b['id']))),
             Text(s(b['title']), style: TextStyle(color: p.text, fontWeight: FontWeight.w800)),
             if (s(b['body']).isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(s(b['body']), style: TextStyle(color: p.muted, fontSize: 12.5))),
             if (s(b['cta_label']).isNotEmpty && s(b['cta_url']).isNotEmpty) TextButton(style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 30)), onPressed: () => openUrl(s(b['cta_url'])), child: Text(s(b['cta_label']), style: TextStyle(color: c(s(b['style'])), fontWeight: FontWeight.w700))),

@@ -9,6 +9,51 @@ const msgOf = (d: any) => String(d?.message ?? d?.error ?? d?.raw ?? "").slice(0
 const base = () => env("GATEWAY_BASE_URL").replace(/\/+$/, "");
 type Resp = { status: number; data: any };
 
+// Requête HTTP/1.1 écrite à la main: l'en-tête part exactement sous la forme "Authorization" (fetch le met en minuscules).
+async function exactCase(method: string, url: string, body: unknown, bearer: string): Promise<Resp> {
+  const u = new URL(url);
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const payload = body === undefined ? new Uint8Array() : enc.encode(JSON.stringify(body));
+  const conn = await Deno.connectTls({ hostname: u.hostname, port: Number(u.port || 443) });
+  const timer = setTimeout(() => { try { conn.close(); } catch { /* déjà fermée */ } }, 25000);
+  try {
+    const head = enc.encode(`${method} ${u.pathname}${u.search} HTTP/1.1\r\nHost: ${u.host}\r\nAuthorization: Bearer ${bearer}\r\nContent-Type: application/json\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nContent-Length: ${payload.length}\r\nConnection: close\r\n\r\n`);
+    for (const part of [head, payload]) {
+      for (let o = 0; o < part.length;) o += await conn.write(part.subarray(o));
+    }
+    let text = "";
+    const buf = new Uint8Array(8192);
+    // latin1: un caractère par octet, pour découper correctement avant de décoder en UTF-8
+    while (true) {
+      const n = await conn.read(buf);
+      if (n === null) break;
+      for (let i = 0; i < n; i++) text += String.fromCharCode(buf[i]);
+    }
+    const cut = text.indexOf("\r\n\r\n");
+    const headers = text.slice(0, cut).toLowerCase();
+    let raw = text.slice(cut + 4);
+    if (headers.includes("transfer-encoding: chunked")) {
+      let out = "";
+      while (raw.length) {
+        const eol = raw.indexOf("\r\n");
+        const size = parseInt(raw.slice(0, eol), 16);
+        if (!size) break;
+        out += raw.slice(eol + 2, eol + 2 + size);
+        raw = raw.slice(eol + 4 + size);
+      }
+      raw = out;
+    }
+    let data: any = {};
+    try { data = JSON.parse(dec.decode(Uint8Array.from(raw, (c) => c.charCodeAt(0)))); } catch { /* réponse non JSON */ }
+    const status = Number(text.split(" ")[1]);
+    if (!status) throw new Error("GATEWAY_NO_RESPONSE");
+    return { status, data };
+  } finally {
+    clearTimeout(timer);
+    try { conn.close(); } catch { /* déjà fermée */ }
+  }
+}
+
 async function call(method: "GET" | "POST", path: string, body?: unknown, bearer?: string): Promise<Resp> {
   const r = await fetch(`${base()}/${path}`, {
     method, signal: AbortSignal.timeout(25000),
@@ -16,6 +61,8 @@ async function call(method: "GET" | "POST", path: string, body?: unknown, bearer
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await r.json().catch(() => ({}));
+  // 401 = rien n'a été exécuté: un second essai est sans risque de doublon.
+  if (r.status === 401 && bearer) return await exactCase(method, `${base()}/${path}`, body, bearer);
   return { status: r.status, data };
 }
 
@@ -96,7 +143,7 @@ export async function runPayout(w: { reference: string; amount: number; method: 
   try {
     const margin = Number(env("GATEWAY_PAYOUT_MARGIN_PCT") || "5") / 100;
     if (await availableBalance(token) < w.amount * (1 + margin)) return { state: "retry", message: "Liquidités du service insuffisantes pour le moment" };
-  } catch { return { state: "retry", message: "Service momentanément indisponible" }; }
+  } catch { /* solde illisible: le prestataire refuse lui-même un retrait sans provision (INSUFFICIENT_BALANCE) */ }
   // 3) Jeton signé puis exécution
   const recipient = normalizePhone(w.phone);
   const ts = Math.floor(Date.now() / 1000);

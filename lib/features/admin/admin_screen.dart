@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'admin_gains.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/api.dart';
@@ -71,7 +72,7 @@ class _AdminShell extends ConsumerStatefulWidget {
 class _AdminShellState extends ConsumerState<_AdminShell> with LiveRefresh<_AdminShell> {
   int section = 0;
   String filter = 'all';
-  static const names = ['Moniteur', 'Finances', 'Utilisateurs', 'Opérations', 'Vérifications', 'Parrainage', 'Tarifs & taux', 'Cartes', 'Contenu & marque', 'Équipe & sécurité', 'Prestataires', 'Journal', 'Produits numériques', 'Promos & ambiance'];
+  static const names = ['Moniteur', 'Finances', 'Utilisateurs', 'Opérations', 'Vérifications', 'Parrainage', 'Tarifs & taux', 'Cartes', 'Contenu & marque', 'Équipe & sécurité', 'Prestataires', 'Journal', 'Produits numériques', 'Promos & ambiance', 'Mes gains'];
   @override
   void initState() { super.initState(); live(const Duration(minutes: 1), () async { try { final r = await rpc('admin_status'); if ((r as Map)['unlocked'] != true) widget.onExpired(); } catch (_) { widget.onExpired(); } }); }
   @override
@@ -80,6 +81,7 @@ class _AdminShellState extends ConsumerState<_AdminShell> with LiveRefresh<_Admi
     final body = switch (section) {
       0 => AdminMonitor(onUsers: (f) => setState(() { filter = f; section = 2; }), onGo: (i) => setState(() => section = i)),
       1 => const AdminFinance(),
+      14 => const AdminGains(),
       2 => AdminUsers(key: ValueKey(filter), initialFilter: filter),
       3 => const _Ops(),
       4 => const _Kyc(),

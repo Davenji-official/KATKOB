@@ -61,13 +61,13 @@ class _BannerMediaState extends State<BannerMedia> {
 
 /// Administration: envoyer une photo ou une vidéo depuis l'appareil.
 class BannerMediaManager extends StatefulWidget {
-  const BannerMediaManager({super.key});
+  final List rows;
+  const BannerMediaManager(this.rows, {super.key});
   @override
   State<BannerMediaManager> createState() => _BannerMediaManagerState();
 }
 
 class _BannerMediaManagerState extends State<BannerMediaManager> {
-  List rows = [];
   Map media = {};
   String message = '';
 
@@ -79,7 +79,6 @@ class _BannerMediaManagerState extends State<BannerMediaManager> {
 
   Future<void> load() async {
     try {
-      rows = await sb.from('banners').select('id,title') as List;
       media = await loadBannerMedia();
     } catch (e) {
       message = '$e';
@@ -110,15 +109,18 @@ class _BannerMediaManagerState extends State<BannerMediaManager> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+  Widget build(BuildContext context) {
+    final rows = widget.rows;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Text('Photos et vidéos des bannières', style: TextStyle(fontWeight: FontWeight.w800)),
         if (rows.isEmpty) const Text('Créez d’abord une bannière ci-dessous.'),
         for (final b in rows) Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
           Text('${b['title']}${media['${b['id']}'] != null ? ' ✓' : ''}'),
-          TextButton(onPressed: () => send('${b['id']}', false), child: const Text('Photo')),
-          TextButton(onPressed: () => send('${b['id']}', true), child: const Text('Vidéo')),
+          FilledButton.icon(onPressed: () => send('${b['id']}', false), icon: const Icon(Icons.photo), label: const Text('Photo')),
+          FilledButton.icon(onPressed: () => send('${b['id']}', true), icon: const Icon(Icons.videocam), label: const Text('Vidéo')),
           TextButton(onPressed: () async { await rpc('admin_set_banner_media', {'p_id': b['id'], 'p_url': null}); load(); }, child: const Text('Retirer')),
         ]),
         if (message.isNotEmpty) Text(message),
       ]);
+  }
 }

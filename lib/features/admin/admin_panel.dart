@@ -516,9 +516,9 @@ class _ContentState extends ConsumerState<AdminContent> {
         KField(maintMsg, 'Message affiché', lines: 2),
         KButton('Appliquer', secondary: true, onPressed: () => guard(context, () async { await rpc('admin_set_setting', {'p_key': 'maintenance', 'p_value': {'enabled': maint, 'message': maintMsg.text.trim()}, 'p_reason': maint ? 'Activation de la maintenance' : 'Fin de la maintenance'}); ref.invalidate(brandingP); }, ok: maint ? 'Maintenance activée' : 'Maintenance désactivée')),
       ])),
-      const BannerMediaManager(),
       Section('Bannières', trailing: TextButton.icon(onPressed: () => editBanner(null), icon: const Icon(Icons.add), label: const Text('Nouvelle'))),
       asyncBody(ref.watch(bannersAdminP), (rows) => Column(children: [
+        BannerMediaManager(rows),
         if (rows.isEmpty) Text('Aucune bannière. Elles s\'affichent sur l\'accueil et/ou la page de connexion, sur le web et/ou le mobile.', style: TextStyle(color: p.muted, fontSize: 12)),
         for (final b in rows) Padding(padding: const EdgeInsets.only(bottom: 8), child: KCard(onTap: () => editBanner(b), child: Row(children: [
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(s(b['title']), style: TextStyle(color: p.text, fontWeight: FontWeight.w700)), Text('${b['style']} · ${b['placement']} · ${b['platform']} · ${b['active'] == true ? 'active' : 'désactivée'}', style: TextStyle(color: p.muted, fontSize: 11))])),

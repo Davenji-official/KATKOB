@@ -232,7 +232,7 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
     setState(() { busy = true; info = null; });
     try {
       final r = await callFn(widget.deposit ? 'request-deposit' : 'request-withdrawal', widget.deposit
-          ? {'provider': provider, 'amount': paid, 'currency': 'HTG', 'phone': phone.text.trim(), 'target_currency': wallet, 'ussd': ussd && (provider == 'moncash' || provider == 'natcash')}
+          ? {'provider': provider, 'amount': paid, 'currency': 'HTG', 'phone': phone.text.trim(), 'target_currency': wallet, 'ussd': ussd && provider == 'moncash'}
           : {'provider': provider, 'amount': paid, 'currency': 'HTG', 'phone': phone.text.trim(), 'source_currency': wallet});
       if (r['ok'] == true) {
         lastRef = s(r['reference']);
@@ -275,12 +275,12 @@ class _MoveState extends ConsumerState<MoneyMoveScreen> {
       Chips(const ['HTG', 'USD'], wallet, (v) { setState(() => wallet = v); doQuote(); }),
       const SizedBox(height: 12),
       KField(amount, wallet == 'USD' ? (dep ? 'Montant en USD que je veux recevoir' : 'Montant en USD à retirer de mon portefeuille') : (dep ? 'Montant payé (HTG)' : 'Montant à recevoir (HTG)'), type: const TextInputType.numberWithOptions(decimal: true), icon: wallet == 'USD' ? Icons.attach_money : Icons.payments_outlined, onChanged: (_) => doQuote()),
-      if (dep) ...[
+      if (dep && provider == 'moncash') ...[
         Text('Mode de paiement', style: TextStyle(color: p.muted, fontSize: 12)), const SizedBox(height: 6),
         Chips(const ['page', 'ussd'], ussd ? 'ussd' : 'page', (v) => setState(() => ussd = v == 'ussd'), labelOf: (v) => v == 'page' ? 'Page de paiement' : 'Invite sur mon téléphone'),
         const SizedBox(height: 12),
       ],
-      KField(phone, dep ? (ussd ? 'Numéro ${names[provider]} (509XXXXXXXX)' : 'Numéro ${names[provider]} (facultatif)') : 'Numéro ${names[provider]} du bénéficiaire (509XXXXXXXX)', type: TextInputType.phone, icon: Icons.phone_outlined),
+      KField(phone, dep ? (ussd && provider == 'moncash' ? 'Numéro ${names[provider]} (509XXXXXXXX)' : 'Numéro ${names[provider]} (facultatif)') : 'Numéro ${names[provider]} du bénéficiaire (509XXXXXXXX)', type: TextInputType.phone, icon: Icons.phone_outlined),
       if (!dep) const FeePhaseNote(),
       KCard(child: Column(children: [
         if (quoteErr != null) Text(quoteErr!, style: TextStyle(color: p.negative)),

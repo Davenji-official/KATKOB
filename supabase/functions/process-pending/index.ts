@@ -28,7 +28,8 @@ Deno.serve(async (req) => {
 
   const { data: wds } = await sb.from("withdrawal_requests").select("*").in("status", ["en_attente", "en_traitement"]).order("created_at").limit(30);
   let executedOne = false;
-  for (const w of wds ?? []) {
+  // Retraits désactivés = aucun envoi automatique (permet de payer à la main sans double paiement).
+  for (const w of Deno.env.get("GATEWAY_PAYOUT_ENABLED") === "true" ? (wds ?? []) : []) {
     out.withdrawals_checked++;
     if (w.status === "en_attente" && executedOne) continue;                          // cadence: 1 exécution / passage
     const o = await gw.runPayout({ reference: w.reference, amount: Number(w.amount), method: w.provider, phone: String(w.phone) });

@@ -97,6 +97,7 @@ class _AdminGainsState extends State<AdminGains> {
     final costs = cardCost + loadCost + sponsors + gifts + gateway;
     final wallets = list('clients').fold(0.0, (s, x) => s + usd(x['total'], x['currency']));
     return ListView(padding: const EdgeInsets.all(12), children: [
+      const GatewaySwitch(),
       SegmentedButton<int>(
         segments: const [ButtonSegment(value: 0, label: Text('Aujourd’hui')), ButtonSegment(value: 1, label: Text('Ce mois')), ButtonSegment(value: 2, label: Text('Tout'))],
         selected: {period},
@@ -126,4 +127,44 @@ class _AdminGainsState extends State<AdminGains> {
       const Text('Non compris: écart de change, hébergement, publicité, impôts, frais de carte à l’étranger.', style: TextStyle(fontSize: 12)),
     ]);
   }
+}
+
+/// Un seul choix de passerelle pour les dépôts et les retraits.
+class GatewaySwitch extends StatefulWidget {
+  const GatewaySwitch({super.key});
+  @override
+  State<GatewaySwitch> createState() => _GatewaySwitchState();
+}
+
+class _GatewaySwitchState extends State<GatewaySwitch> {
+  Map? choice;
+  String message = '';
+
+  @override
+  void initState() {
+    super.initState();
+    save({});
+  }
+
+  Future<void> save(Map<String, dynamic> change) async {
+    try {
+      final r = await rpc('admin_gateway_choice', change) as Map;
+      if (mounted) setState(() { choice = r; message = change.isEmpty ? '' : 'Enregistré'; });
+    } catch (e) {
+      if (mounted) setState(() => message = 'Échec: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('Passerelle de paiement', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        const Text('Dépôts et retraits ensemble'),
+        const SizedBox(height: 8),
+        SegmentedButton<String>(
+          segments: const [ButtonSegment(value: 'plopplop', label: Text('PlopPlop')), ButtonSegment(value: 'freda', label: Text('Freda Pay'))],
+          selected: {'${choice?['withdrawal'] ?? 'plopplop'}'},
+          onSelectionChanged: choice == null ? null : (v) => save({'p_deposit': v.first, 'p_withdrawal': v.first}),
+        ),
+        if (message.isNotEmpty) Text(message),
+      ])));
 }

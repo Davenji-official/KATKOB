@@ -33,8 +33,8 @@ export interface PaymentState { confirmed: boolean; amount: number; transactionI
 export async function verifyPayment(q: { reference?: string; transactionId?: string }): Promise<PaymentState | null> {
   let id = q.transactionId;
   if (!id && q.reference) {
-    const { data } = await admin().from("deposit_requests").select("provider_ref").eq("reference", q.reference).maybeSingle();
-    id = data?.provider_ref ?? undefined;
+    const { data } = await admin().from("deposit_requests").select("provider_reference").eq("reference", q.reference).maybeSingle();
+    id = data?.provider_reference ?? undefined;
   }
   if (!id?.startsWith("pay_")) return null;
   const r = await call("GET", `payments/${encodeURIComponent(id)}`);

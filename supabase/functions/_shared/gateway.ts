@@ -21,8 +21,8 @@ export async function createPayment(p: { reference: string; amount: number; meth
 export async function verifyPayment(q: { reference?: string; transactionId?: string }) {
   let id = q.transactionId;
   if (!id && q.reference) {
-    const { data } = await admin().from("deposit_requests").select("provider_ref").eq("reference", q.reference).maybeSingle();
-    id = data?.provider_ref ?? undefined;
+    const { data } = await admin().from("deposit_requests").select("provider_reference").eq("reference", q.reference).maybeSingle();
+    id = data?.provider_reference ?? undefined;
   }
   return id?.startsWith("pay_") ? freda.verifyPayment({ reference: q.reference, transactionId: id }) : plop.verifyPayment(q);
 }

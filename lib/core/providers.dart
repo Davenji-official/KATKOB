@@ -50,6 +50,7 @@ final rolesP = FutureProvider.autoDispose<List<String>>((ref) async {
 });
 final balancesP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('wallet_balances').select().eq('user_id', uid!).order('currency'));
 final txP = FutureProvider.autoDispose<Rows>((ref) async => await sb.from('v_my_transactions').select().order('created_at', ascending: false).limit(200));
+final gatewayP = FutureProvider.autoDispose<String>((ref) async => '${await rpc('active_gateway')}');
 final clearedP = FutureProvider.autoDispose<String?>((ref) async => (await sb.from('ui_cleared').select('history_at').eq('user_id', uid!).maybeSingle())?['history_at'] as String?);
 Rows visibleHistory(WidgetRef ref, Rows rows) {
   final c = DateTime.tryParse(ref.watch(clearedP).valueOrNull ?? '');

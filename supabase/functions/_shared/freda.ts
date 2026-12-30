@@ -21,7 +21,7 @@ const why = (d: any) => String(d?.error?.code ?? d?.code ?? "") + " " + String(d
 
 export async function createPayment(p: { reference: string; amount: number; method: string; phone?: string }) {
   if (p.amount < MIN_DEPOSIT_HTG) throw new GatewayRejected(`Montant minimum: ${MIN_DEPOSIT_HTG} HTG`);
-  const ussd = p.method === "moncash" && !!p.phone;
+  const ussd = false; // pas d'invite sur téléphone avec Freda: page de paiement
   const method = ussd ? "moncash_ussd" : p.method === "kashpaw" ? "all" : p.method;
   const r = await call("POST", "payments", { amount: p.amount, method, reference: p.reference, ...(ussd ? { phone: normalizePhone(p.phone!) } : {}) });
   if ((r.status === 200 || r.status === 201) && r.data?.id) return { url: (r.data.checkout_url as string | null) ?? null, transactionId: String(r.data.id) };
